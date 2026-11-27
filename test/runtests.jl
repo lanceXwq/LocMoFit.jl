@@ -180,11 +180,12 @@ function reference_loss(locs, precs, Ys, w, σ; f0=nothing, V=1.0, logprior=0.0)
     return -(total + logprior) / N
 end
 
-# The default priors as run_locmofit documents them: a log-normal most probable at 50 nm (median 50e nm), with logarithmic spread 1, on every ring's radius and cap's scale, Dirichlet(2, 5, …, 5) on the fractions with a background and Dirichlet(5) on a composite's without, and flat otherwise.
+# The default priors as run_locmofit documents them: a log-normal most probable at 50 nm (median 50e nm), with logarithmic spread 1, on every ring's radius and cap's scale, a half-normal with scale 20 nm on the blur, Dirichlet(2, 5, …, 5) on the fractions with a background and Dirichlet(5) on a composite's without, and flat otherwise.
 function default_priors(model, background)
     K = model isa Composite ? length(model.components) : 1
     return merge(
         NamedTuple(k => LogNormal(log(50) + 1, 1) for k in names_of(model, (:r, :s))),
+        (sigma=Normal(0, 20),),
         if background
             (fractions=Dirichlet(2, ntuple(_ -> 5, K)...),)
         elseif K > 1
@@ -405,7 +406,7 @@ end
 end
 
 @testset "loss against a reference" begin
-    # the posterior with its default priors, then with each default replaced (the fractions' by a symmetric Dirichlet, by one with an alpha for each fraction, and by a flat density; flat sizes) and with every other quantity given a prior; each distinct variant once (the fractions need a background or a composite); the log prior does not depend on D, so in 2D only the defaults
+    # the posterior with its default priors, then with each default replaced (the fractions' by a symmetric Dirichlet, by one with an alpha for each fraction, and by a flat density; flat sizes and blur) and with every other quantity given a prior; each distinct variant once (the fractions need a background or a composite); the log prior does not depend on D, so in 2D only the defaults
     for (_, model, θ, starts) in CASES, D in (3, 2), background in (true, false)
         composite = model isa Composite
         nfractions = background + (composite ? length(model.components) : 1)
@@ -416,13 +417,18 @@ end
             unique((
                 (;),
                 (has_fractions ? (fractions=Dirichlet(2.5),) : (;)),
-                (if has_fractions
+                (
+                    if has_fractions
                         (fractions=Dirichlet((1.5 .+ (1:nfractions))...),)
                     else
                         (;)
-                    end),
+                    end
+                ),
                 (has_fractions ? (fractions=Flat(),) : (;)),
-                NamedTuple(k => Flat() for k in names_of(model, (:r, :s))),
+                merge(
+                    NamedTuple(k => Flat() for k in names_of(model, (:r, :s))),
+                    (sigma=Flat(),),
+                ),
                 every_prior(model),
             ))
         end
@@ -490,7 +496,7 @@ end
 end
 
 @testset "changing the length unit" begin
-    # every length divided by L (positions, radii, scales, the blur, the spacing, and the log-normal priors' medians): the posterior's geometry is the same, and the loss (minus the log posterior per localization) drops by (D + J/N)·log L exactly, with J log-normal priors (derivations/derivations.qmd, @eq-units-priors)
+    # every length divided by L (positions, radii, scales, the blur, the spacing, the log-normal priors' medians and the blur prior's scale): the posterior's geometry is the same, and the loss (minus the log posterior per localization) drops by (D + J/N)·log L exactly, with J log-normal priors (derivations/derivations.qmd, @eq-units-priors); the normal density on the blur keeps its value
     L = 2.5
     scaled(θ) = NamedTuple{keys(θ)}(
         Tuple(
@@ -508,7 +514,10 @@ end
             starts,
             locs ./ L,
             precs ./ L;
-            priors=NamedTuple(k => LogNormal(log(50 / L) + 1, 1) for k in sizes),
+            priors=merge(
+                NamedTuple(k => LogNormal(log(50 / L) + 1, 1) for k in sizes),
+                (sigma=Normal(0, 20 / L),),
+            ),
             spacing=SPACING / L,
             fov=FOV / L,
         )
@@ -677,11 +686,12 @@ end
     @test full_parameters(u, m) == θ
     u[:r] = 45.0
     @test full_parameters(u, m) == merge(θ, (r=45.0,))
+    # held at the same values, the loss is that of the free fit, whose priors on z and σ are flat (a held quantity's prior is a point mass, with no term in the loss)
     pf, uf = problem(model, θ, starts, locs, precs; fixed=(:z, :sigma))
     uf[:r] = 45.0
     @test loss(uf, pf) ≈ loss(
         problem(model, merge(θ, (r=45.0,)), starts, locs, precs)[2],
-        problem(model, θ, starts, locs, precs)[1],
+        problem(model, θ, starts, locs, precs; priors=(sigma=Flat(),))[1],
     )
     @test_throws ArgumentError ParameterMap(θ, (:w,))
     @test_throws ArgumentError ParameterMap(θ, keys(θ))

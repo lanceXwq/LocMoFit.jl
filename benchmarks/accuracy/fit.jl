@@ -1,8 +1,8 @@
 # Accuracy of LocMoFit.jl's fits: every simulated site of generate.jl is fitted, and the errors against the truth are summarized per model as bias (mean error), scatter (standard deviation over sites) and their ratio z = bias / SE, where SE = scatter / √(sites). A |z| above 3 flags a bias the scatter cannot explain. Run from the LocMoFit.jl folder, after generate.jl:
 #     julia -t 8 --project=. benchmarks/accuracy/fit.jl quick     # the quick subset, after every change: about 1 minute
-#     julia -t 1 --project=. benchmarks/accuracy/fit.jl            # every group, once in a while: about 2 minutes
+#     julia -t 1 --project=. benchmarks/accuracy/fit.jl            # every group, once in a while: 45 groups, about 5 minutes
 #     julia -t 8 --project=. benchmarks/accuracy/fit.jl spcap 4    # one group (a case name and a setting number)
-# The quick subset is every model in the realistic setting (background, moved start, Float64); most of its time is compilation. With 20 sites a flagged bias can still be a fluctuation: the cap's 20 sites give a low κ′ (z ≈ −3), while 60 fresh sites gave none (z ≈ 0.3, 2026-10-26). Confirm a flag with more sites. The sites are fitted in threads (`julia -t N`), which can crash Julia: it happened twice on 2026-10-26 ("GC error (probable corruption)") and once on 2026-10-27, after 22 of the 25 groups of a full run (memory corruption detected by malloc, "Illegal instruction"), while five cold-start runs and the quick subset with bounds checks on did not. The cause is not known. When a run crashes, rerun the missing groups one at a time with `julia -t 1`.
+# The quick subset is every model in the realistic setting (background, moved start, Float64), on the sites without and with a blur of 10 nm (the cases `*_blur`); most of its time is compilation. The σ error is |σ| minus the true blur, since the likelihood is even in σ, so where the truth is 0 its bias is positive. On the blurred sites σ is low by up to 1 nm, a small-sample bias (DESIGN.md, The blur prior). With 20 sites a flagged bias can still be a fluctuation: the cap's 20 sites give a low κ′ (z ≈ −3), while 60 fresh sites gave none (z ≈ 0.3, 2026-10-26). Confirm a flag with more sites. The sites are fitted in threads (`julia -t N`), which can crash Julia: it happened twice on 2026-10-26 ("GC error (probable corruption)") and once on 2026-10-27, after 22 of the 25 groups of a full run (memory corruption detected by malloc, "Illegal instruction"), while five cold-start runs and the quick subset with bounds checks on did not. The cause is not known. When a run crashes, rerun the missing groups one at a time with `julia -t 1`.
 using LocMoFit, LinearAlgebra, Statistics, Printf
 include(joinpath(@__DIR__, "..", "..", "test", "tutorial.jl"))
 const DATA = joinpath(@__DIR__, "data")
@@ -69,12 +69,31 @@ function errors(model, fitted, truth; D=3)
     return out
 end
 
+# `site`: the case of examples/data/cases.jl whose sites are fitted; `blur`: their true blur (nm), the sites of generate.jl with BLUR
 const CASES = (
-    (name="ring", model="Ring", D=3, fixed=()),
-    (name="ring2D", model="Ring", D=2, fixed=(:z,)),        # the ring sites without z; z is then undetermined
-    (name="spcap", model="SphericalCap", D=3, fixed=()),
-    (name="double_ring", model="DoubleRing", D=3, fixed=()),
-    (name="spcap_ring", model="SpCapRing", D=3, fixed=()),
+    (name="ring", site="ring", model="Ring", D=3, fixed=(), blur=0.0),
+    (name="ring2D", site="ring", model="Ring", D=2, fixed=(:z,), blur=0.0),        # the ring sites without z; z is then undetermined
+    (name="spcap", site="spcap", model="SphericalCap", D=3, fixed=(), blur=0.0),
+    (name="double_ring", site="double_ring", model="DoubleRing", D=3, fixed=(), blur=0.0),
+    (name="spcap_ring", site="spcap_ring", model="SpCapRing", D=3, fixed=(), blur=0.0),
+    (name="ring_blur", site="ring", model="Ring", D=3, fixed=(), blur=10.0),
+    (name="spcap_blur", site="spcap", model="SphericalCap", D=3, fixed=(), blur=10.0),
+    (
+        name="double_ring_blur",
+        site="double_ring",
+        model="DoubleRing",
+        D=3,
+        fixed=(),
+        blur=10.0,
+    ),
+    (
+        name="spcap_ring_blur",
+        site="spcap_ring",
+        model="SpCapRing",
+        D=3,
+        fixed=(),
+        blur=10.0,
+    ),
 )
 const SETTINGS = (
     (background=false, start=:truth, dtype=Float64),
@@ -86,11 +105,12 @@ const SETTINGS = (
 
 function fit_sites(case, setting)
     file =
-        (case.name == "ring2D" ? "ring" : case.name) *
+        case.site *
+        (case.blur > 0 ? "_blur" : "") *
         (setting.background ? "_background" : "_nobackground")
     d = readcsv(joinpath(DATA, file * ".csv"))
     labels = readcsv(joinpath(DATA, file * "_truth.csv"))
-    truth = tutorial_parameters(case.name)
+    truth = merge(tutorial_parameters(case.site), (sigma=case.blur,))
     # no background: start at 99% signal, ω₀ = log(f₀/f₁) with f₀ = 0.01 and f₁ = 0.99w₁
     setting.background || (
         truth = merge(truth, (omega0=log(1 / 99) + log1p(exp(get(truth, :omega2, -Inf))),))
@@ -120,7 +140,7 @@ function fit_sites(case, setting)
             true_components(case.model, truth, locs, precs);
             D=case.D,
         )
-        push!(e, "sigma" => r.parameters.sigma)
+        push!(e, "sigma" => abs(r.parameters.sigma) - case.blur)   # the likelihood is even in σ
         push!(e, "signal fraction" => r.signal_fraction - mean(signal))
         r.parameters isa NamedTuple &&
             haskey(r.parameters, :omega2) &&

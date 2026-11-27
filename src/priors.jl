@@ -244,6 +244,8 @@ function start_values(q::Quantity, v, axes)
 end
 
 const SIZE_PRIOR = LogNormal(log(50.0) + 1, 1.0)
+# the default prior on the blur: half-normal, 95% of it below 39 nm, so that no component's blur can grow until it spreads over the field of view
+const BLUR_PRIOR = Normal(0.0, 20.0)
 # the default Dirichlet's alpha for the background's fraction and for each component's
 const BACKGROUND_ALPHA = 2.0
 const COMPONENT_ALPHA = 5.0
@@ -275,7 +277,7 @@ function quantities(m::SimpleModel, background::Bool)
 end
 function common_quantities(m::Model, background)
     return (
-        :sigma => (Size{:sigma}(), Flat()),
+        :sigma => (Size{:sigma}(), BLUR_PRIOR),
         fraction_quantities(share_names(m), background)...,
     )
 end

@@ -121,8 +121,8 @@ const CASES = (
 const OPTICS = Optics(; uncertainty=ShotNoise(150.0), brightness=5e4, ontime=0.01)
 const FOV = FieldOfView(SA[-150.0, -150.0, -150.0], SA[150.0, 150.0, 150.0])
 
-# one site of `case`, over one second of acquisition (so the rates are mean counts): DynMoSim's localizations and truth
-function simulate_site(rng, case; background=true)
+# one site of `case`, over one second of acquisition (so the rates are mean counts), with the signal blurred by `blur` nm (LocMoFit's `sigma`): DynMoSim's localizations and truth
+function simulate_site(rng, case; background=true, blur=0.0)
     bg = if background
         Background(;
             rate=case.nsignal * BACKGROUND_FRACTION / (1 - BACKGROUND_FRACTION),
@@ -139,6 +139,7 @@ function simulate_site(rng, case; background=true)
         t_end=1.0,
         optics=OPTICS,
         background=bg,
+        blur,
     )
 end
 
