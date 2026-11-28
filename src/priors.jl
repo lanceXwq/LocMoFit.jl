@@ -150,7 +150,7 @@ end
 function quantity(::Fractions{background,names}, θ) where {background,names}
     lw = (
         (background ? (θ.omega0,) : ())...,
-        zero(θ.sigma),
+        zero(first(θ)),
         ntuple(i -> getfield(θ, names[i]), Val(length(names)))...,
     )
     return lw .- logsumexp(lw)
@@ -191,7 +191,7 @@ end
 
 The sum of the prior terms (a tuple of [`PriorTerm`](@ref)) at the parameters θ; 0 for none.
 """
-log_prior(::Tuple{}, θ) = zero(θ.sigma)
+log_prior(::Tuple{}, θ) = zero(first(θ))
 log_prior(terms::Tuple, θ) = log_prior(first(terms), θ) + log_prior(Base.tail(terms), θ)
 log_prior(t::PriorTerm, θ) = log_density(t.prior, quantity(t.quantity, θ))
 
@@ -254,7 +254,7 @@ function nfractions(::Fractions{background,names}) where {background,names}
     return length(names) + 1 + background
 end
 
-# The quantities of a simple model as component `index` of a fit, whose parameter names end in `suffix` ("" for a model fitted alone), each with its default prior: its position, its shape (shape_quantities) and its axis.
+# The quantities of a simple model as component `index` of a fit, whose parameter names end in `suffix` ("" for a model fitted alone), each with its default prior: its position, its shape (shape_quantities), its axis and its blur.
 function quantities(m::SimpleModel, suffix, index)
     return (
         (
@@ -264,23 +264,19 @@ function quantities(m::SimpleModel, suffix, index)
         shape_quantities(m, suffix)...,
         Symbol(:axis, suffix) =>
             (Axis{index,Symbol(:vx, suffix),Symbol(:vy, suffix)}(), Flat()),
+        Symbol(:sigma, suffix) => (Size{Symbol(:sigma, suffix)}(), BLUR_PRIOR),
     )
 end
 
 """
     quantities(model, background)
 
-The quantities of a fit of `model`, each as `name => (quantity, default prior)`: those of every component (`quantities(component, suffix, index)`), the blur `sigma`, and the `fractions` of the mixture (with a background or several components).
+The quantities of a fit of `model`, each as `name => (quantity, default prior)`: those of every component (`quantities(component, suffix, index)`, its blur among them), and the `fractions` of the mixture (with a background or several components).
 """
 function quantities(m::SimpleModel, background::Bool)
     return (quantities(m, "", 1)..., common_quantities(m, background)...)
 end
-function common_quantities(m::Model, background)
-    return (
-        :sigma => (Size{:sigma}(), BLUR_PRIOR),
-        fraction_quantities(share_names(m), background)...,
-    )
-end
+common_quantities(m::Model, background) = fraction_quantities(share_names(m), background)
 # the fractions of the background (if any) and of the components (ω₂, … named `names`); none for a single component without a background
 function fraction_quantities(names, background)
     !background && isempty(names) && return ()

@@ -69,7 +69,7 @@ function errors(model, fitted, truth; D=3)
     return out
 end
 
-# `site`: the case of examples/data/cases.jl whose sites are fitted; `blur`: their true blur (nm), the sites of generate.jl with BLUR
+# `site`: the case of examples/data/cases.jl whose sites are fitted; `blur`: their true blur (nm), the sites of generate.jl with BLUR, or one per component, its BLURS
 const CASES = (
     (name="ring", site="ring", model="Ring", D=3, fixed=(), blur=0.0),
     (name="ring2D", site="ring", model="Ring", D=2, fixed=(:z,), blur=0.0),        # the ring sites without z; z is then undetermined
@@ -94,6 +94,22 @@ const CASES = (
         fixed=(),
         blur=10.0,
     ),
+    (
+        name="double_ring_blurs",
+        site="double_ring",
+        model="DoubleRing",
+        D=3,
+        fixed=(),
+        blur=(5.0, 15.0),
+    ),
+    (
+        name="spcap_ring_blurs",
+        site="spcap_ring",
+        model="SpCapRing",
+        D=3,
+        fixed=(),
+        blur=(15.0, 5.0),
+    ),
 )
 const SETTINGS = (
     (background=false, start=:truth, dtype=Float64),
@@ -106,11 +122,22 @@ const SETTINGS = (
 function fit_sites(case, setting)
     file =
         case.site *
-        (case.blur > 0 ? "_blur" : "") *
+        (
+            if case.blur isa Tuple
+                "_blurs"
+            elseif case.blur > 0
+                "_blur"
+            else
+                ""
+            end
+        ) *
         (setting.background ? "_background" : "_nobackground")
     d = readcsv(joinpath(DATA, file * ".csv"))
     labels = readcsv(joinpath(DATA, file * "_truth.csv"))
-    truth = merge(tutorial_parameters(case.site), (sigma=case.blur,))
+    truth = tutorial_parameters(case.site)
+    blur_names = filter(k -> startswith(string(k), "sigma"), keys(truth))   # every component's blur
+    blurs = case.blur isa Tuple ? case.blur : map(_ -> case.blur, blur_names)
+    truth = merge(truth, NamedTuple{blur_names}(blurs))
     # no background: start at 99% signal, ω₀ = log(f₀/f₁) with f₀ = 0.01 and f₁ = 0.99w₁
     setting.background || (
         truth = merge(truth, (omega0=log(1 / 99) + log1p(exp(get(truth, :omega2, -Inf))),))
@@ -140,7 +167,9 @@ function fit_sites(case, setting)
             true_components(case.model, truth, locs, precs);
             D=case.D,
         )
-        push!(e, "sigma" => abs(r.parameters.sigma) - case.blur)   # the likelihood is even in σ
+        for (k, b) in zip(blur_names, blurs)   # the likelihood is even in σ
+            push!(e, string(k) => abs(r.parameters[k]) - b)
+        end
         push!(e, "signal fraction" => r.signal_fraction - mean(signal))
         r.parameters isa NamedTuple &&
             haskey(r.parameters, :omega2) &&

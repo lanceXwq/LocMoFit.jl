@@ -8,7 +8,7 @@ A geometric model: a [`SimpleModel`](@ref) (one shape) or a [`Composite`](@ref) 
 - `model_points(model, unit_model, θ)`: the `3×M` model points for the parameters θ (a `NamedTuple`), without changing the unit model (`(points, chart)` from [`fit_problem`](@ref): the unit points and the frame of the orientation's chart, or a tuple of them for a composite);
 - `quantities(model, background)`: the quantities that [`ParamToFit`](@ref) gives starting values and priors for, each computed from the parameters, with its default prior.
 
-Every model has a blur `sigma`, which [`loss`](@ref) combines with the localization precisions.
+Every simple model has its own blur `sigma` (in a composite, each component's: `sigma1`, `sigma2`, …), which [`loss`](@ref) combines with the localization precisions of that model's Gaussians; `blurs(model, θ)` returns them, one per component.
 """
 abstract type Model end
 
@@ -40,8 +40,10 @@ function default_parameters(m::SimpleModel, T::Type{<:AbstractFloat})
     )
 end
 
-# the parameter names of the shape and its pose, without the blur
-local_names(m::SimpleModel) = (:x, :y, :z, keys(shape_parameters(m, Float64))..., :vx, :vy)
+# the parameter names of the shape, its pose and its blur
+function local_names(m::SimpleModel)
+    return (:x, :y, :z, keys(shape_parameters(m, Float64))..., :vx, :vy, :sigma)
+end
 
 function model_points(m::SimpleModel, unit_model, θ)
     return place(
@@ -55,6 +57,8 @@ end
 
 # the log weights of the components, before normalization; a simple model has one component
 log_weights(::SimpleModel, θ) = (zero(θ.sigma),)
+# the blur of each component
+blurs(::SimpleModel, θ) = (θ.sigma,)
 
 build_model(model_name::AbstractString) = getfield(LocMoFit, Symbol(model_name))()
 

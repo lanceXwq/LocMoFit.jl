@@ -44,7 +44,7 @@ function tutorial(case, D)
     return (locs, precs, tutorial_parameters(case), t.is_signal .> 0.5, t.component)
 end
 
-# the moved start: positions +5 nm, sizes ×1.15 (a cap's κ′ ×0.85), starting axes +0.15 rad in θ and ϕ, blur 2 nm, and the default fractions: a background fraction of 0.1 and equal shares (ω₀ = log(f₀/f₁) with f₁ = 0.9/K for K components)
+# the moved start: positions +5 nm, sizes ×1.15 (a cap's κ′ ×0.85), starting axes +0.15 rad in θ and ϕ, every blur 2 nm, and the default fractions: a background fraction of 0.1 and equal shares (ω₀ = log(f₀/f₁) with f₁ = 0.9/K for K components)
 function moved(p)
     K = haskey(p, :omega2) ? 2 : 1
     shift(k, v) =
@@ -56,7 +56,7 @@ function moved(p)
             2asin(0.85sin(v / 2))
         elseif k in (:theta, :phi, :theta1, :phi1, :theta2, :phi2)
             v + 0.15
-        elseif k == :sigma
+        elseif k in (:sigma, :sigma1, :sigma2)
             2.0
         elseif k == :omega0
             log(K / 9)

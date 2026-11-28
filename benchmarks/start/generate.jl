@@ -81,7 +81,8 @@ function draw(name, u)
         y2=0.0,
         theta2=0.0,
         phi2=0.0,
-        sigma=0.0,
+        sigma1=0.0,
+        sigma2=0.0,
     )
     if name === :double_ring
         r = u(35, 65)

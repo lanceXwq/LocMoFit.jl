@@ -7,7 +7,7 @@
 
 ## Overview
 
-LocMoFit.jl fits a geometric model to the localizations of one site in single-molecule localization microscopy (SMLM) data, in 2D or 3D. The models are a ring, a spherical cap, and composites of them, such as two rings (`DoubleRing`) or a cap above a ring (`SpCapRing`). Each model is a dense set of points; a localization's likelihood is a Gaussian mixture over those points, with each localization's own precision and a fitted blur, mixed with a uniform background. The fit maximizes the posterior, with a prior on every fitted quantity, by BFGS with gradients from Enzyme. Starting values are estimated from the localizations unless given.
+LocMoFit.jl fits a geometric model to the localizations of one site in single-molecule localization microscopy (SMLM) data, in 2D or 3D. The models are a ring, a spherical cap, and composites of them, such as two rings (`DoubleRing`) or a cap above a ring (`SpCapRing`). Each model is a dense set of points; a localization's likelihood is a Gaussian mixture over those points, with each localization's own precision and a fitted blur for each part, mixed with a uniform background. The fit maximizes the posterior, with a prior on every fitted quantity, by BFGS with gradients from Enzyme. Starting values are estimated from the localizations unless given.
 
 LocMoFit.jl is a Julia reimplementation of LocMoFit, the MATLAB fitter in [SMAP](https://github.com/jries/SMAP); `MATLAB_DIFFERENCES.md` lists how the two differ. [LocMoFitPy](https://github.com/lanceXwq/LocMoFitPy) is its port to Python (JAX) and gives the same results.
 

@@ -3,7 +3,7 @@
 
 Several simple models fitted together as one structure. Component 1 is placed in the world by its pose; every other component is placed by its pose in component 1's frame, so that its position and axis are relative to component 1.
 
-Each component's parameters keep their names with the component's number appended (`x1`, `r1`, `x2`, `s2`, `alpha2`, …); the blur `sigma` is shared. Shape parameters are absolute (a ring's radius and a cap's scale in nm): to make two of them equal, tie them (`tie=(:r2 => :r1,)` in [`run_locmofit`](@ref)). `defaults` overrides the generated default starting values.
+Each component's parameters keep their names with the component's number appended (`x1`, `r1`, `x2`, `s2`, `alpha2`, …), its blur too (`sigma1`, `sigma2`, …), so that a ring can be thicker than a cap; to share one blur, tie them (`sigma2=ParamToFit(1.0, Tied(:sigma1))` in `params`). Shape parameters are absolute (a ring's radius and a cap's scale in nm): to make two of them equal, tie them (`tie=(:r2 => :r1,)` in [`run_locmofit`](@ref)). `defaults` overrides the generated default starting values.
 
 Component k explains a share wₖ of the signal localizations, with its points averaged on their own. The shares are `softmax(0, omega2, …, omegaK)`, so the parameters `omega2, …, omegaK` (log wₖ/w₁) are fitted, with the background's `omega0` among the fractions of the mixture (derivations/derivations.qmd, @eq-softmax); they start at 0 (equal shares).
 """
@@ -30,7 +30,7 @@ function default_parameters(c::Composite, T::Type{<:AbstractFloat})
     weights = NamedTuple{ntuple(k -> Symbol(:omega, k + 1), ncomponents(c) - 1)}(
         ntuple(_ -> zero(T), ncomponents(c) - 1)
     )
-    return apply_init(merge(parts..., (sigma=one(T),), weights), c.defaults)
+    return apply_init(merge(parts..., weights), c.defaults)
 end
 
 # The parameters of component k, under the component's own names: (x = θ.x2, y = θ.y2, …). Generated from the names in the type, so that it is plain field access (type-stable, and nothing for Enzyme to trip over).
@@ -69,9 +69,12 @@ end
 
 # log w₁ = 0 and log wₖ/w₁ = ωₖ, before normalization
 @generated log_weights(::Composite{C}, θ::NamedTuple) where {C} =
-    Expr(:tuple, :(zero(θ.sigma)), (:(θ.$(Symbol(:omega, k))) for k in 2:fieldcount(C))...)
+    Expr(:tuple, :(zero(θ.sigma1)), (:(θ.$(Symbol(:omega, k))) for k in 2:fieldcount(C))...)
+# each component's blur σₖ
+@generated blurs(::Composite{C}, θ::NamedTuple) where {C} =
+    Expr(:tuple, (:(θ.$(Symbol(:sigma, k))) for k in 1:fieldcount(C))...)
 
-# every component's quantities, with its number appended to their names, then the shared ones
+# every component's quantities, with its number appended to their names (its blur among them), then the fractions
 function quantities(c::Composite, background::Bool)
     parts = ntuple(k -> quantities(c.components[k], k, k), ncomponents(c))
     return (Iterators.flatten(parts)..., common_quantities(c, background)...)

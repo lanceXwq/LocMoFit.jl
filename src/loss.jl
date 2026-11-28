@@ -15,16 +15,18 @@ function loss(u, p)
         b = θ.omega0 - lse - p.log_volume
     else
         lse = logsumexp(lw)
-        b = oftype(θ.sigma, -Inf)
+        b = oftype(first(θ), -Inf)
     end
-    ℓ = log_likelihood(p.locs, p.loc_prec, points, p.ranges, θ.sigma, lw .- lse, b)
+    ℓ = log_likelihood(
+        p.locs, p.loc_prec, points, p.ranges, blurs(p.model, θ), lw .- lse, b
+    )
     return -(ℓ + log_prior(p.priors, θ)) / size(p.locs, 2)
 end
 
 """
     log_likelihood(locs, loc_prec, points, ranges, σ, logw, b)
 
-Σₙ log(pₙ + eᵇ) over the localizations (the columns of the `D×N` `locs`, with precisions `loc_prec`), where pₙ is the structure's density at localization n: for each component k, whose model points are the columns `ranges[k]` of `points` (of which the first `D` rows are used), the mean of the Gaussians around its points with per-axis variances `loc_prec² + σ²`; the components weighted by `exp.(logw)`. In a fit, `logw` are the log fractions of the components and `b` the log of the background's density times its fraction (derivations/derivations.qmd, @eq-mixture); `b = -Inf` means no background.
+Σₙ log(pₙ + eᵇ) over the localizations (the columns of the `D×N` `locs`, with precisions `loc_prec`), where pₙ is the structure's density at localization n: for each component k, whose model points are the columns `ranges[k]` of `points` (of which the first `D` rows are used), the mean of the Gaussians around its points with per-axis variances `loc_prec² + σ[k]²`, its own blur; the components weighted by `exp.(logw)`. In a fit, `logw` are the log fractions of the components and `b` the log of the background's density times its fraction (derivations/derivations.qmd, @eq-mixture); `b = -Inf` means no background.
 
 The squared distances are formed from differences (not expanded), so the result keeps its precision far from the origin, also in `Float32`. For each localization the terms of its model points are kept, so that [`likelihood_pass`](@ref) computes the gradient from them without evaluating them again; Enzyme uses that gradient through the rule in `rules.jl`.
 """
@@ -35,7 +37,7 @@ end
 """
     likelihood_pass(locs, loc_prec, points, ranges, σ, logw, b, Val(gradient)) -> (ℓ, ∇ℓ)
 
-[`log_likelihood`](@ref) and, with `Val(true)`, its gradient with respect to `points` (`3×M`), `σ`, `logw` and `b`, as a `NamedTuple` (`nothing` with `Val(false)`). For each localization, the terms of every component are kept in a buffer, one per point, and once the localization's density is known one more pass over them gives the derivatives with respect to the points and the variances (derivations/derivations.qmd).
+[`log_likelihood`](@ref) and, with `Val(true)`, its gradient with respect to `points` (`3×M`), the components' blurs `σ`, `logw` and `b`, as a `NamedTuple` (`nothing` with `Val(false)`). For each localization, the terms of every component are kept in a buffer, one per point, and once the localization's density is known one more pass over them gives the derivatives with respect to the points and each component's variances (derivations/derivations.qmd).
 """
 function likelihood_pass(
     locs::AbstractMatrix, loc_prec, points, ranges, σ, logw, b, gradient::Val
@@ -53,7 +55,7 @@ function likelihood_pass(
     loc_prec::AbstractMatrix{T},
     points::AbstractMatrix{T},
     ranges::NTuple{K,UnitRange{Int}},
-    σ::T,
+    σ::NTuple{K,T},
     logw::NTuple{K,T},
     b::T,
     ::Val{G},
@@ -63,31 +65,32 @@ function likelihood_pass(
     dY = ntuple(_ -> zeros(T, G ? M : 0), Val(D))
     E = Vector{T}(undef, M)                                # one localization's terms, one per point
     lognorm = map((lw, r) -> lw - log(T(length(r))), logw, ranges)                      # log(wₖ/Mₖ)
-    ℓ = dσ = db = zero(T)
-    dlogw = ntuple(_ -> zero(T), Val(K))
+    ℓ = db = zero(T)
+    dσ = dlogw = ntuple(_ -> zero(T), Val(K))
     for n in axes(locs, 2)
         x = ntuple(d -> locs[d, n], Val(D))
-        v = ntuple(d -> loc_prec[d, n]^2 + σ^2, Val(D))
-        h = map(v -> inv(2v), v)
-        c = -sum(map(v -> log(T(2π) * v), v)) / 2        # the Gaussians' normalization
-        parts = map(r -> component_terms!(E, Y, x, h, r), ranges)
-        t = map((ln, part) -> ln + part.lse, lognorm, parts)
+        s² = ntuple(d -> loc_prec[d, n]^2, Val(D))
+        # each component's variances v = s² + σₖ², their h = 1/(2v), and the Gaussians' normalization c
+        hc = map(σ) do σₖ
+            v = map(s² -> s² + σₖ^2, s²)
+            return (h=map(v -> inv(2v), v), c=-sum(map(v -> log(T(2π) * v), v)) / 2)
+        end
+        parts = map((r, hcₖ) -> component_terms!(E, Y, x, hcₖ.h, r), ranges, hc)
+        t = map((ln, hcₖ, part) -> ln + hcₖ.c + part.lse, lognorm, hc, parts)
         S = logsumexp(t)
-        L = logaddexp(c + S, b)
+        L = logaddexp(S, b)
         ℓ += L
         if G
-            ρ = exp(c + S - L)                             # the probability that the localization is signal
-            db += 1 - ρ
-            g = map(t -> ρ * exp(t - S), t)                # ∂L/∂ each component's lse
+            db += 1 - exp(S - L)                           # 1 - the probability that the localization is signal
+            g = map(t -> exp(t - L), t)                    # ∂L/∂ each component's t, its lse and c
             dlogw = dlogw .+ g
-            dh = ntuple(_ -> zero(T), Val(D))
-            for k in 1:K
-                dh =
-                    dh .+
-                    component_gradient!(dY, E, Y, x, h, ranges[k], g[k] / parts[k].sum)
+            # vₖ = s² + σₖ² enters cₖ (∂c/∂v = -h) and hₖ (∂h/∂v = -2h²)
+            gσ = ntuple(Val(K)) do k
+                h = hc[k].h
+                dh = component_gradient!(dY, E, Y, x, h, ranges[k], g[k] / parts[k].sum)
+                return 2σ[k] * sum(map((h, dh) -> -g[k] * h - 2h^2 * dh, h, dh))
             end
-            # v = s² + σ² enters c (∂c/∂v = -h) and h (∂h/∂v = -2h²)
-            dσ += 2σ * sum(map((h, dh) -> -ρ * h - 2h^2 * dh, h, dh))
+            dσ = dσ .+ gσ
         end
     end
     G || return ℓ, nothing

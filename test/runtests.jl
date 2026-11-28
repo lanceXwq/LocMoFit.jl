@@ -70,7 +70,8 @@ const CASES = (
             r2=55.0,
             vx2=0.05,
             vy2=0.08,
-            sigma=2.0,
+            sigma1=2.0,
+            sigma2=3.5,
         ),
         ((0.4, 1.1), (0.2, -0.7)),
     ),
@@ -91,7 +92,8 @@ const CASES = (
             alpha2=1.0,
             vx2=0.05,
             vy2=0.08,
-            sigma=2.0,
+            sigma1=2.0,
+            sigma2=3.5,
         ),
         ((0.4, 1.1), (0.2, -0.7)),
     ),
@@ -164,28 +166,28 @@ function problem(
     free_parameters(merge(full_parameters(u, p.parameter_map), chart), p.parameter_map)
 end
 
-# The likelihood of derivations/derivations.qmd with plain loops: per localization, the mean of the Gaussian densities over each component's points (variances precision² + σ²), the components weighted by their fractions w, mixed with a uniform background of density 1/V at fraction f0 (`nothing`: no background); minus the log posterior with the log prior `logprior`, per localization.
+# The likelihood of derivations/derivations.qmd with plain loops: per localization, the mean of the Gaussian densities over each component's points (variances precision² + σₖ², with σ[k] component k's blur, @eq-var-parts), the components weighted by their fractions w, mixed with a uniform background of density 1/V at fraction f0 (`nothing`: no background); minus the log posterior with the log prior `logprior`, per localization.
 function reference_loss(locs, precs, Ys, w, σ; f0=nothing, V=1.0, logprior=0.0)
     D, N = size(locs)
     total = 0.0
     for n in 1:N
-        v = [precs[d, n]^2 + σ^2 for d in 1:D]
-        density(y) =
-            prod(exp(-(locs[d, n] - y[d])^2 / (2v[d])) / sqrt(2π * v[d]) for d in 1:D)
+        v(d, k) = precs[d, n]^2 + σ[k]^2
+        density(y, k) =
+            prod(exp(-(locs[d, n] - y[d])^2 / (2v(d, k))) / sqrt(2π * v(d, k)) for d in 1:D)
         ps = sum(
-            w[k] * mean(density(Y[:, m]) for m in axes(Y, 2)) for (k, Y) in enumerate(Ys)
+            w[k] * mean(density(Y[:, m], k) for m in axes(Y, 2)) for (k, Y) in enumerate(Ys)
         )
         total += log(f0 === nothing ? ps : ps + f0 / V)
     end
     return -(total + logprior) / N
 end
 
-# The default priors as run_locmofit documents them: a log-normal most probable at 50 nm (median 50e nm), with logarithmic spread 1, on every ring's radius and cap's scale, a half-normal with scale 20 nm on the blur, Dirichlet(2, 5, …, 5) on the fractions with a background and Dirichlet(5) on a composite's without, and flat otherwise.
+# The default priors as run_locmofit documents them: a log-normal most probable at 50 nm (median 50e nm), with logarithmic spread 1, on every ring's radius and cap's scale, a half-normal with scale 20 nm on every blur, Dirichlet(2, 5, …, 5) on the fractions with a background and Dirichlet(5) on a composite's without, and flat otherwise.
 function default_priors(model, background)
     K = model isa Composite ? length(model.components) : 1
     return merge(
         NamedTuple(k => LogNormal(log(50) + 1, 1) for k in names_of(model, (:r, :s))),
-        (sigma=Normal(0, 20),),
+        NamedTuple(k => Normal(0, 20) for k in blur_names(model)),
         if background
             (fractions=Dirichlet(2, ntuple(_ -> 5, K)...),)
         elseif K > 1
@@ -205,14 +207,23 @@ function names_of(c::Composite, of)
         ),
     )
 end
-# Every kind of prior that is flat by default, on the case's model: a normal density on the height (z, or z2 in component 1's frame), on κ′ and, centered at 0, on the blur; a log-normal on the sizes, and on every axis a Watson density or, on a composite's first axis, a Bingham density (on the second, a girdle).
+# the names of a model's blurs: `sigma`, or one per component of a composite
+function blur_names(model)
+    return if model isa Composite
+        ntuple(k -> Symbol(:sigma, k), length(model.components))
+    else
+        (:sigma,)
+    end
+end
+blur_values(model, θ) = [θ[k] for k in blur_names(model)]
+# Every kind of prior that is flat by default, on the case's model: a normal density on the height (z, or z2 in component 1's frame), on κ′ and, centered at 0, on every blur; a log-normal on the sizes, and on every axis a Watson density or, on a composite's first axis, a Bingham density (on the second, a girdle).
 function every_prior(model)
     composite = model isa Composite
     return merge(
         (composite ? (z2=Normal(70, 15),) : (z=Normal(2, 4),)),
         NamedTuple(k => LogNormal(log(40), 0.5) for k in names_of(model, (:r, :s))),
         NamedTuple(k => Normal(0.3, 0.2) for k in names_of(model, (:kappa,))),
-        (sigma=Normal(0, 10),),
+        NamedTuple(k => Normal(0, 10) for k in blur_names(model)),
         if composite
             (
                 axis1=Bingham(Watson(0.5, 1.0, 3.0), Watson(0.5 + π / 2, 1.0, -2.0)),
@@ -285,7 +296,7 @@ end
             T.(s[:, n:n]),
             T.(y .+ shift),
             (1:20,),
-            T(σ),
+            (T(σ),),
             (zero(T),),
             T(-Inf),
         ) for n in 1:10
@@ -309,8 +320,9 @@ end
             exp_nonpositive(T(-Inf)) == 0
     end
 
-    # the gradient computed along with the value, against central differences: with respect to the points, σ, the log fractions of two components and the log of the background's term, in 3D and 2D (where the points' third coordinate has no effect)
+    # the gradient computed along with the value, against central differences: with respect to the points, each component's blur, the log fractions of two components and the log of the background's term, in 3D and 2D (where the points' third coordinate has no effect)
     ranges, logw, b = (1:8, 9:20), (log(0.24), log(0.56)), log(0.2) - 3log(30.0)
+    σ = (1.5, 2.5)
     for D in (3, 2)
         f(y, σ, logw, b) = log_likelihood(x[1:D, :], s[1:D, :], y, ranges, σ, logw, b)
         ℓ, g = likelihood_pass(x[1:D, :], s[1:D, :], y, ranges, σ, logw, b, Val(true))
@@ -322,7 +334,10 @@ end
             d in 1:3, m in 1:20
         ] rtol = 1e-6
         D == 2 && @test all(iszero, g.points[3, :])
-        @test g.σ ≈ (f(y, σ + h, logw, b) - f(y, σ - h, logw, b)) / 2h rtol = 1e-6
+        @test g.σ[1] ≈ (f(y, σ .+ (h, 0), logw, b) - f(y, σ .- (h, 0), logw, b)) / 2h rtol =
+            1e-6
+        @test g.σ[2] ≈ (f(y, σ .+ (0, h), logw, b) - f(y, σ .- (0, h), logw, b)) / 2h rtol =
+            1e-6
         @test g.logw[1] ≈ (f(y, σ, logw .+ (h, 0), b) - f(y, σ, logw .- (h, 0), b)) / 2h rtol =
             1e-6
         @test g.logw[2] ≈ (f(y, σ, logw .+ (0, h), b) - f(y, σ, logw .- (0, h), b)) / 2h rtol =
@@ -427,7 +442,7 @@ end
                 (has_fractions ? (fractions=Flat(),) : (;)),
                 merge(
                     NamedTuple(k => Flat() for k in names_of(model, (:r, :s))),
-                    (sigma=Flat(),),
+                    NamedTuple(k => Flat() for k in blur_names(model)),
                 ),
                 every_prior(model),
             ))
@@ -443,7 +458,7 @@ end
                 precs,
                 parts(p, θp, D),
                 background ? f[2:end] : f,
-                θp.sigma;
+                blur_values(model, θp);
                 f0=background ? f[1] : nothing,
                 V=FOV^D,
                 logprior=reference_log_prior(model, θp, starts, used),
@@ -474,7 +489,8 @@ end
         r2=r,
         theta2=0.0,
         phi2=0.0,
-        sigma=1.0,
+        sigma1=1.0,
+        sigma2=1.0,
     )
     for α in (5.0, 2.0, 1.0)
         fit = run_locmofit(
@@ -516,7 +532,7 @@ end
             precs ./ L;
             priors=merge(
                 NamedTuple(k => LogNormal(log(50 / L) + 1, 1) for k in sizes),
-                (sigma=Normal(0, 20 / L),),
+                NamedTuple(k => Normal(0, 20 / L) for k in blur_names(model)),
             ),
             spacing=SPACING / L,
             fov=FOV / L,
@@ -548,7 +564,7 @@ end
     start = merge(
         ring,
         (x2=0.0, y2=0.0, z2=85.0, s2=30.0, alpha2=π / 3, theta2=0.2, phi2=-0.7),
-        (sigma=2.0,),
+        (sigma1=2.0, sigma2=2.0),
     )
     free = (:z2, :s2, :kappa2, :axis2)
     params = merge(
@@ -642,13 +658,14 @@ end
         :alpha1,
         :vx1,
         :vy1,
+        :sigma1,
         :x2,
         :y2,
         :z2,
         :r2,
         :vx2,
         :vy2,
-        :sigma,
+        :sigma2,
         :omega2,
     )
     @test θ.s1 == default_parameters(SphericalCap(), Float64).s &&
@@ -656,7 +673,7 @@ end
         θ.z2 == 30.0 &&
         θ.omega2 == 0
     @test keys(default_parameters(Composite(Ring(), Ring(), Ring()), Float64))[(end - 2):end] ==
-        (:sigma, :omega2, :omega3)
+        (:sigma3, :omega2, :omega3)
     # with component 1 at the origin and unrotated, each component's points are its own model's points
     θ = merge(θ, (vx2=0.3, vy2=-0.1, x2=5.0))
     starts = ((0.0, 0.0), (0.5, 1.0))
@@ -699,9 +716,9 @@ end
 
 @testset "ties" begin
     (_, model, θ) = CASES[3]
-    m = ParameterMap(θ, (:sigma,), (:r2 => :r1,))
+    m = ParameterMap(θ, (:sigma1, :sigma2), (:r2 => :r1,))
     u = free_parameters(θ, m)
-    @test !(:r2 in propertynames(u)) && !(:sigma in propertynames(u))
+    @test !(:r2 in propertynames(u)) && !(:sigma1 in propertynames(u))
     @test full_parameters(u, m) == merge(θ, (r2=θ.r1,))        # the target takes the source's value
     u[:r1] = 47.0
     @test full_parameters(u, m).r2 == 47.0
@@ -714,6 +731,26 @@ end
     @test_throws ArgumentError ParameterMap(θ, (), (:r2 => :r1, :r2 => :x1))  # tied twice
     @test_throws ArgumentError ParameterMap(θ, (:r2,), (:r2 => :r1,))         # fixed and tied
     @test_throws ArgumentError ParameterMap(θ, (), (:r2 => :r1, :r1 => :r2))  # a cycle
+    # one blur for both rings, σ2 tied to σ1: the loss is the reference likelihood with σ1 for both (@eq-var-parts with σ₂ = σ₁), and its log prior has one blur term, since a tied quantity's prior is a point mass
+    (_, model, θ, starts) = CASES[3]
+    locs, precs = test_data(model, θ, starts)
+    p, u = problem(
+        model, θ, starts, locs, precs; params=(sigma2=ParamToFit(Tied(:sigma1)),)
+    )
+    θp = full_parameters(u, p.parameter_map)
+    @test !(:sigma2 in propertynames(u)) && θp.sigma2 == θp.sigma1 == θ.sigma1
+    f = all_fractions(model, θp, true)
+    priors = Base.structdiff(default_priors(model, true), NamedTuple{(:sigma2,)})
+    @test loss(u, p) ≈ reference_loss(
+        locs,
+        precs,
+        parts(p, θp, 3),
+        f[2:end],
+        (θ.sigma1, θ.sigma1);
+        f0=f[1],
+        V=FOV^3,
+        logprior=reference_log_prior(model, θp, starts, priors),
+    ) rtol = 1e-10
 end
 
 @testset "gradient" begin
