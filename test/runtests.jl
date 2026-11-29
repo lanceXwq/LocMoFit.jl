@@ -589,6 +589,7 @@ end
     @test sign(θf.s2) * sin(θf.alpha2 / 2) ≈ 0.3 rtol = 1e-8
     @test abs(dot(pose((0.2, -0.7), θf.vx2, θf.vy2)[:, 3], direction(0.5, 1.0))) ≈ 1 rtol =
         1e-10
+    @test map(c -> c.sigma, fit.components) == (2.0, 2.0)               # each component's fixed blur
 
     # what params accepts
     locs, precs = test_data(model, θ, starts)
@@ -797,6 +798,7 @@ end
     @test r.components[1].axis ≈
         chart_rotation(r.unit_model.chart, r.parameters.vx, r.parameters.vy)[:, 3]
     @test r.components[1].axis ≈ direction(r.components[1].theta, r.components[1].phi)
+    @test r.components[1].sigma == 1.0                                  # the fixed blur
     p0, u0 = fit_problem(
         Ring(), locs, precs; params=start_params(init; fixed=(:sigma,)), spacing=SPACING
     )

@@ -153,11 +153,17 @@ end
 """
     components(model, unit_model, θ)
 
-Each component in the world frame: the position of its reference point (a ring's center, a cap's apex), its axis as a unit vector and as polar angle `theta` and azimuth `phi`, and its shape in the usual terms (a ring's radius `r`; a cap's scale `s`, dimensionless curvature `kappa` (κ′ = sin(α/2) of the fitted half-angle α), `curvature` (κ′/s), sphere `radius` (s/κ′), half-angle `alpha` (in [0, π], from κ′: acos(1 − 2κ′²)) and `area`).
+Each component in the world frame: the position of its reference point (a ring's center, a cap's apex), its axis as a unit vector and as polar angle `theta` and azimuth `phi`, and its shape in the usual terms (a ring's radius `r`; a cap's scale `s`, dimensionless curvature `kappa` (κ′ = sin(α/2) of the fitted half-angle α), `curvature` (κ′/s), sphere `radius` (s/κ′), half-angle `alpha` (in [0, π], from κ′: acos(1 − 2κ′²)) and `area`), and its blur `sigma` (its magnitude, nm; the likelihood depends on σ only through σ²).
 """
 function components(m::SimpleModel, unit_model, θ)
     R = chart_rotation(unit_model.chart, θ.vx, θ.vy)
-    return (merge(pose_summary([θ.x, θ.y, θ.z], R[:, 3]), shape_summary(m, θ)),)
+    return (
+        merge(
+            pose_summary([θ.x, θ.y, θ.z], R[:, 3]),
+            shape_summary(m, θ),
+            (sigma=abs(θ.sigma),),
+        ),
+    )
 end
 function components(c::Composite, unit_model, θ)
     p1 = component_parameters(c, θ, Val(1))
@@ -166,7 +172,11 @@ function components(c::Composite, unit_model, θ)
         pk = component_parameters(c, θ, Val(k))
         Rk = k == 1 ? R1 : R1 * chart_rotation(unit_model[k].chart, pk.vx, pk.vy)
         tk = k == 1 ? t1 : t1 + R1 * [pk.x, pk.y, pk.z]
-        return merge(pose_summary(tk, Rk[:, 3]), shape_summary(c.components[k], pk))
+        return merge(
+            pose_summary(tk, Rk[:, 3]),
+            shape_summary(c.components[k], pk),
+            (sigma=abs(pk.sigma),),
+        )
     end
 end
 function pose_summary(position, n)
@@ -231,7 +241,7 @@ Returns a `NamedTuple` with:
 - `parameters`: all of the optimizer's parameters, held and tied ones included, as a `NamedTuple` (`omega0`, `omega2`, … for the fractions, ωₖ = log(fₖ/f₁), `alpha` for a cap's half-angle, κ′ = sin(`alpha`/2), which may come out negative or beyond π, where the shapes repeat (`components` reports the half-angle in [0, π]), `vx`, `vy` for an axis);
 - `signal_fraction`: 1 − f0, or `nothing` without a background;
 - `weights`: the components' shares of the signal localizations (one share, 1, for a simple model);
-- `components`: each component in the world frame: its position, its axis (`axis`, `theta`, `phi`), and its shape (see [`components`](@ref));
+- `components`: each component in the world frame: its position, its axis (`axis`, `theta`, `phi`), its shape and its blur `sigma` (see [`components`](@ref));
 - `loss`: the final value of [`loss`](@ref);
 - `model`, `unit_model`: the model and what it is built from (unit points, chart frames), which `model_points(model, unit_model, θ)` turns into model points for any parameters θ;
 - `model_points`: the fitted model points (`3×M`);

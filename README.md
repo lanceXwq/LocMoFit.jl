@@ -32,7 +32,7 @@ locs = permutedims([d.x_nm d.y_nm d.z_nm])              # 3×N positions, nm
 precs = permutedims([d.x_err_nm d.y_err_nm d.z_err_nm]) # 3×N precisions (standard deviations), nm
 
 fit = run_locmofit("Ring", locs, precs)
-fit.components[1]   # the ring's position, axis and radius
+fit.components[1]   # the ring's position, axis, radius and blur
 fit.signal_fraction # the share of localizations that are not background
 ```
 
