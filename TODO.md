@@ -20,8 +20,7 @@
 
 ### Extensibility
 
-1. **Model points in a volume** once a model is 3D (torus, cylinder shell). The point count then grows with the volume, so check the speed and the `spacing` rule.
-2. **Start from the original LocMoFit's fits.** A helper script (not package code) that reads MATLAB LocMoFit's fitted parameters (for example from an `_sml.mat`) and turns them into starting values in LocMoFit.jl's parametrization.
+1. **Start from the original LocMoFit's fits.** A helper script (not package code) that reads MATLAB LocMoFit's fitted parameters (for example from an `_sml.mat`) and turns them into starting values in LocMoFit.jl's parametrization.
 
 ## Minor
 
