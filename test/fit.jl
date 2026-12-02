@@ -1,4 +1,4 @@
-# Fits of the tutorial data (examples/data: one simulated site per model, 15% background, a 300 nm field of view), from the benchmark's moved start: positions +5 nm, sizes ×1.15 (a cap's κ′ ×0.85), starting axes moved by 0.15 rad in θ and ϕ, blur 2 nm, the default signal fraction and shares. Every error must stay within 4× the scatter of one fit, measured over the 20 sites of the accuracy benchmark in the same setting (benchmarks/accuracy/fractions_prior_2026-11-17.txt, background, moved start, Float64); an axis's error within its mean plus 4× its scatter. Under the default prior on the fractions, Dirichlet(2, 5, …, 5), the signal fraction showed no bias there, so it gets 4× its scatter too. The default share prior moves the ring's share of the cap with a ring by +0.0075 there (from 0.3 toward 1/2, derivations/derivations.qmd, @eq-share-map), so that share must stay within 4× its scatter of that bias.
+# Fits of the tutorial data (examples/data: one simulated site per model, 15% background, a 300 nm field of view), from the benchmark's moved start: positions +5 nm, sizes ×1.15 (a cap's κ′ ×0.85), starting axes moved by 0.15 rad in θ and ϕ, blur 2 nm, the default signal fraction and shares. Every error must stay within 4× the scatter of one fit, measured over the 20 sites of the accuracy benchmark in the same setting (benchmarks/accuracy/fractions_prior_2026-11-17.txt, background, moved start, Float64; for the cap and the cap with a ring, cap_priors_2026-12-02.txt, since their default priors changed); an axis's error within its mean plus 4× its scatter. Under the default prior on the fractions, Dirichlet(2, 5, …, 5), the signal fraction showed no bias there, so it gets 4× its scatter too. The default share prior moves the ring's share of the cap with a ring by +0.0075 there (from 0.3 toward 1/2, derivations/derivations.qmd, @eq-share-map), so that share must stay within 4× its scatter of that bias.
 
 # The helpers are those of tutorial.jl, which runtests.jl includes.
 
@@ -57,11 +57,11 @@ end
     )
     c, t = only(r.components), only(true_components("SphericalCap", truth, locs, precs))
     @test string(r.result.retcode) == "Success"
-    @test all(abs.(c.position - t.position) .< 4 .* [3.006, 3.36, 1.734])
-    @test abs(c.curvature - t.curvature) < 4 * 2.008e-4
-    @test abs(c.alpha - t.alpha) < 4 * 0.0344
-    @test angle_deg(c.axis, t.axis) < 2.176 + 4 * 1.428
-    @test abs(r.signal_fraction - mean(signal)) < 4 * 0.01511
+    @test all(abs.(c.position - t.position) .< 4 .* [3.009, 3.364, 1.739])
+    @test abs(c.curvature - t.curvature) < 4 * 1.995e-4
+    @test abs(c.alpha - t.alpha) < 4 * 0.03406
+    @test angle_deg(c.axis, t.axis) < 2.178 + 4 * 1.427
+    @test abs(r.signal_fraction - mean(signal)) < 4 * 0.01509
 end
 
 @testset "fit of the cap with a ring" begin
@@ -72,15 +72,15 @@ end
     c, t = r.components, true_components("SpCapRing", truth, locs, precs)
     center(k) = k.position - k.radius * k.axis                           # the cap's sphere's center
     @test string(r.result.retcode) == "Success"
-    @test all(abs.(c[1].position - t[1].position) .< 4 .* [1.278, 1.514, 2.282])
-    @test abs(c[1].r - t[1].r) < 4 * 0.8043
-    @test axis_deg(c[1].axis, t[1].axis) < 3.627 + 4 * 1.736
-    @test all(abs.(center(c[2]) - center(t[2])) .< 4 .* [2.178, 2.412, 11.03])
-    @test abs(c[2].radius - t[2].radius) < 4 * 8.923 &&
-        abs(c[2].alpha - t[2].alpha) < 4 * 0.193
-    @test angle_deg(c[2].axis, t[2].axis) < 4.136 + 4 * 2.222
-    @test abs(r.signal_fraction - mean(signal)) < 4 * 0.01049
-    @test abs(r.weights[1] - mean(component[signal] .== 1) - 0.0075) < 4 * 0.01226
+    @test all(abs.(c[1].position - t[1].position) .< 4 .* [1.277, 1.516, 2.291])
+    @test abs(c[1].r - t[1].r) < 4 * 0.8032
+    @test axis_deg(c[1].axis, t[1].axis) < 3.563 + 4 * 1.734
+    @test all(abs.(center(c[2]) - center(t[2])) .< 4 .* [1.962, 2.153, 9.123])
+    @test abs(c[2].radius - t[2].radius) < 4 * 7.121 &&
+        abs(c[2].alpha - t[2].alpha) < 4 * 0.1774
+    @test angle_deg(c[2].axis, t[2].axis) < 4.091 + 4 * 2.238
+    @test abs(r.signal_fraction - mean(signal)) < 4 * 0.01044
+    @test abs(r.weights[1] - mean(component[signal] .== 1) - 0.0075) < 4 * 0.01216
 end
 
 @testset "fits from the estimated start" begin

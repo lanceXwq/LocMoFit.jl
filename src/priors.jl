@@ -244,6 +244,8 @@ function start_values(q::Quantity, v, axes)
 end
 
 const SIZE_PRIOR = LogNormal(log(50.0) + 1, 1.0)
+# the default prior on a cap's κ′: a cap that opens away from its axis (κ′ > 0, its apex the farthest point along the axis), most probably a half-sphere, with the whole range from flat to nearly closed probable (yeast LateSites and 2D simulations, results/LocMoFit.jl/cap_curvature_*_2026-12-02)
+const KAPPA_PRIOR = Normal(1 / sqrt(2), 0.3)
 # the default prior on the blur: half-normal, 95% of it below 39 nm, so that no component's blur can grow until it spreads over the field of view
 const BLUR_PRIOR = Normal(0.0, 20.0)
 # the default Dirichlet's alpha for the background's fraction and for each component's

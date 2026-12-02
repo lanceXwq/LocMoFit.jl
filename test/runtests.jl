@@ -182,11 +182,13 @@ function reference_loss(locs, precs, Ys, w, σ; f0=nothing, V=1.0, logprior=0.0)
     return -(total + logprior) / N
 end
 
-# The default priors as run_locmofit documents them: a log-normal most probable at 50 nm (median 50e nm), with logarithmic spread 1, on every ring's radius and cap's scale, a half-normal with scale 20 nm on every blur, Dirichlet(2, 5, …, 5) on the fractions with a background and Dirichlet(5) on a composite's without, and flat otherwise.
+# The default priors as run_locmofit documents them: a log-normal most probable at 50 nm (median 50e nm), with logarithmic spread 1, on every ring's radius and cap's scale, Normal(1/√2, 0.3) on every cap's κ′, Normal(150, 75) on SpCapRing's z2, a half-normal with scale 20 nm on every blur, Dirichlet(2, 5, …, 5) on the fractions with a background and Dirichlet(5) on a composite's without, and flat otherwise.
 function default_priors(model, background)
     K = model isa Composite ? length(model.components) : 1
     return merge(
         NamedTuple(k => LogNormal(log(50) + 1, 1) for k in names_of(model, (:r, :s))),
+        NamedTuple(k => Normal(1 / sqrt(2), 0.3) for k in names_of(model, (:kappa,))),
+        model == SpCapRing() ? (z2=Normal(150, 75),) : (;),
         NamedTuple(k => Normal(0, 20) for k in blur_names(model)),
         if background
             (fractions=Dirichlet(2, ntuple(_ -> 5, K)...),)
@@ -216,7 +218,7 @@ function blur_names(model)
     end
 end
 blur_values(model, θ) = [θ[k] for k in blur_names(model)]
-# Every kind of prior that is flat by default, on the case's model: a normal density on the height (z, or z2 in component 1's frame), on κ′ and, centered at 0, on every blur; a log-normal on the sizes, and on every axis a Watson density or, on a composite's first axis, a Bingham density (on the second, a girdle).
+# Every kind of prior, replacing the defaults on the case's model: a normal density on the height (z, or z2 in component 1's frame), on κ′ and, centered at 0, on every blur; a log-normal on the sizes, and on every axis a Watson density or, on a composite's first axis, a Bingham density (on the second, a girdle).
 function every_prior(model)
     composite = model isa Composite
     return merge(
@@ -512,7 +514,7 @@ end
 end
 
 @testset "changing the length unit" begin
-    # every length divided by L (positions, radii, scales, the blur, the spacing, the log-normal priors' medians and the blur prior's scale): the posterior's geometry is the same, and the loss (minus the log posterior per localization) drops by (D + J/N)·log L exactly, with J log-normal priors (derivations/derivations.qmd, @eq-units-priors); the normal density on the blur keeps its value
+    # every length divided by L (positions, radii, scales, the blur, the spacing, the log-normal priors' medians, the blur prior's scale and SpCapRing's normal density on z2): the posterior's geometry is the same, and the loss (minus the log posterior per localization) drops by (D + J/N)·log L exactly, with J log-normal priors (derivations/derivations.qmd, @eq-units-priors); the normal densities on the blur and on z2 keep their values
     L = 2.5
     scaled(θ) = NamedTuple{keys(θ)}(
         Tuple(
@@ -533,6 +535,7 @@ end
             priors=merge(
                 NamedTuple(k => LogNormal(log(50 / L) + 1, 1) for k in sizes),
                 NamedTuple(k => Normal(0, 20 / L) for k in blur_names(model)),
+                model == SpCapRing() ? (z2=Normal(150 / L, 75 / L),) : (;),
             ),
             spacing=SPACING / L,
             fov=FOV / L,
@@ -675,6 +678,14 @@ end
         θ.omega2 == 0
     @test keys(default_parameters(Composite(Ring(), Ring(), Ring()), Float64))[(end - 2):end] ==
         (:sigma3, :omega2, :omega3)
+    # a composite's own priors replace the defaults of the quantities they name, and name only its quantities
+    table = Dict(
+        LocMoFit.quantities(Composite(Ring(), Ring(); priors=(z2=Normal(5, 2),)), true)
+    )
+    @test table[:z2][2] == Normal(5, 2) && table[:z1][2] == Flat()
+    @test_throws ArgumentError LocMoFit.quantities(
+        Composite(Ring(), Ring(); priors=(z3=Normal(5, 2),)), true
+    )
     # with component 1 at the origin and unrotated, each component's points are its own model's points
     θ = merge(θ, (vx2=0.3, vy2=-0.1, x2=5.0))
     starts = ((0.0, 0.0), (0.5, 1.0))

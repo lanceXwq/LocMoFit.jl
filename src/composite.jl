@@ -1,21 +1,28 @@
 """
-    Composite(components...; defaults=NamedTuple())
+    Composite(components...; defaults=NamedTuple(), priors=NamedTuple())
 
 Several simple models fitted together as one structure. Component 1 is placed in the world by its pose; every other component is placed by its pose in component 1's frame, so that its position and axis are relative to component 1.
 
-Each component's parameters keep their names with the component's number appended (`x1`, `r1`, `x2`, `s2`, `alpha2`, …), its blur too (`sigma1`, `sigma2`, …), so that a ring can be thicker than a cap; to share one blur, tie them (`sigma2=ParamToFit(1.0, Tied(:sigma1))` in `params`). Shape parameters are absolute (a ring's radius and a cap's scale in nm): to make two of them equal, tie them (`tie=(:r2 => :r1,)` in [`run_locmofit`](@ref)). `defaults` overrides the generated default starting values.
+Each component's parameters keep their names with the component's number appended (`x1`, `r1`, `x2`, `s2`, `alpha2`, …), its blur too (`sigma1`, `sigma2`, …), so that a ring can be thicker than a cap; to share one blur, tie them (`sigma2=ParamToFit(1.0, Tied(:sigma1))` in `params`). Shape parameters are absolute (a ring's radius and a cap's scale in nm): to make two of them equal, tie them (`tie=(:r2 => :r1,)` in [`run_locmofit`](@ref)). `defaults` overrides the generated default starting values, and `priors` the default priors of the quantities it names (as `params` names them: `z2 = Normal(150, 75)`).
 
 Component k explains a share wₖ of the signal localizations, with its points averaged on their own. The shares are `softmax(0, omega2, …, omegaK)`, so the parameters `omega2, …, omegaK` (log wₖ/w₁) are fitted, with the background's `omega0` among the fractions of the mixture (derivations/derivations.qmd, @eq-softmax); they start at 0 (equal shares).
 """
-struct Composite{C<:Tuple{Vararg{SimpleModel}},D<:NamedTuple,L} <: Model
+struct Composite{C<:Tuple{Vararg{SimpleModel}},D<:NamedTuple,L,P<:NamedTuple} <: Model
     components::C
     defaults::D
+    priors::P
 end
 
 # `L` holds each component's own parameter names, so that the generated functions below read them from the type instead of calling methods (which a generator may not do for methods defined after it, such as a user's model)
-function Composite(components::SimpleModel...; defaults::NamedTuple=NamedTuple())
-    return Composite{typeof(components),typeof(defaults),map(local_names, components)}(
-        components, defaults
+function Composite(
+    components::SimpleModel...;
+    defaults::NamedTuple=NamedTuple(),
+    priors::NamedTuple=NamedTuple(),
+)
+    return Composite{
+        typeof(components),typeof(defaults),map(local_names, components),typeof(priors)
+    }(
+        components, defaults, priors
     )
 end
 
@@ -74,10 +81,19 @@ end
 @generated blurs(::Composite{C}, θ::NamedTuple) where {C} =
     Expr(:tuple, (:(θ.$(Symbol(:sigma, k))) for k in 1:fieldcount(C))...)
 
-# every component's quantities, with its number appended to their names (its blur among them), then the fractions
+# every component's quantities, with its number appended to their names (its blur among them), then the fractions; the composite's own `priors` replace their defaults
 function quantities(c::Composite, background::Bool)
     parts = ntuple(k -> quantities(c.components[k], k, k), ncomponents(c))
-    return (Iterators.flatten(parts)..., common_quantities(c, background)...)
+    table = (Iterators.flatten(parts)..., common_quantities(c, background)...)
+    names = map(first, table)
+    for n in keys(c.priors)
+        n in names || throw(
+            ArgumentError(
+                "the composite's priors name $n, which is not one of its quantities $names",
+            ),
+        )
+    end
+    return map(((n, (q, p)),) -> n => (q, get(c.priors, n, p)), table)
 end
 share_names(c::Composite) = ntuple(k -> Symbol(:omega, k + 1), ncomponents(c) - 1)
 
@@ -91,6 +107,10 @@ DoubleRing() = Composite(Ring(), Ring(); defaults=(z2=50,))
 """
     SpCapRing()
 
-A ring and a spherical cap placed in the ring's frame: `Composite(Ring(), SphericalCap())`, with the cap's apex starting 100 nm along the ring's axis.
+A ring and a spherical cap placed in the ring's frame: `Composite(Ring(), SphericalCap())`, with the cap's apex starting 100 nm along the ring's axis, and by default `z2 ~ Normal(150, 75)` nm: the cap lies along the ring's axis, most probably 150 nm from the ring (yeast LateSites), so that with the default prior on the cap's κ′ the axis points from the ring to the cap and the cap opens toward the ring.
 """
-SpCapRing() = Composite(Ring(), SphericalCap(); defaults=(z2=100,))
+function SpCapRing()
+    return Composite(
+        Ring(), SphericalCap(); defaults=(z2=100,), priors=(z2=Normal(150.0, 75.0),)
+    )
+end

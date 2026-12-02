@@ -27,12 +27,12 @@ function local_points(::SphericalCap, unit_cap, shape)
     return shape.s .* ifelse.((1:3) .== 3, -κ .* h, sqrt.(h .* (2 .- κ^2 .* h)) .* unit_cap)
 end
 
-# the scale, with the default prior on sizes, and the curvature κ′ (`kappa`, fitted as the half-angle `alpha`), uniform on [-1, 1] by default
+# the scale, with the default prior on sizes, and the curvature κ′ (`kappa`, fitted as the half-angle `alpha`), with the default prior on κ′
 function shape_quantities(::SphericalCap, suffix)
     s = Symbol(:s, suffix)
     return (
         s => (Size{s}(), SIZE_PRIOR),
-        Symbol(:kappa, suffix) => (Curvature{Symbol(:alpha, suffix),s}(), Flat()),
+        Symbol(:kappa, suffix) => (Curvature{Symbol(:alpha, suffix),s}(), KAPPA_PRIOR),
     )
 end
 
