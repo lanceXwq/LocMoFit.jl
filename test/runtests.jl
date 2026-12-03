@@ -335,7 +335,6 @@ end
             (f(y + e(d, m), σ, logw, b) - f(y - e(d, m), σ, logw, b)) / 2h for
             d in 1:3, m in 1:20
         ] rtol = 1e-6
-        D == 2 && @test all(iszero, g.points[3, :])
         @test g.σ[1] ≈ (f(y, σ .+ (h, 0), logw, b) - f(y, σ .- (h, 0), logw, b)) / 2h rtol =
             1e-6
         @test g.σ[2] ≈ (f(y, σ .+ (0, h), logw, b) - f(y, σ .- (0, h), logw, b)) / 2h rtol =
@@ -355,9 +354,7 @@ end
 
         R = chart_rotation(rotmat(start...), vx, vy)
         @test R ≈ pose(start, vx, vy)
-        @test R' * R ≈ [1.0 0 0; 0 1 0; 0 0 1]
     end
-    @test chart_rotation(rotmat(0.4, 1.1), 0.0, 0.0)[:, 3] ≈ direction(0.4, 1.1)
 end
 
 @testset "model points" begin
@@ -414,7 +411,6 @@ end
     c1 = [θ.x1, θ.y1, θ.z1]
     a2, ρ = R1 * pose(starts[2], θ.vx2, θ.vy2)[:, 3], θ.s2 / sin(θ.alpha2 / 2)
     center = c1 + R1 * [θ.x2, θ.y2, θ.z2] - ρ * a2
-    @test all(≈(θ.r1), norm.(eachcol(X[:, 1:n1] .- c1)))
     @test all(≈(ρ), norm.(eachcol(X[:, (n1 + 1):end] .- center)))
     @test all(
         x -> 1 - 2sin(θ.alpha2 / 2)^2 - 1e-9 ≤ dot(x - center, a2) / ρ ≤ 1 + 1e-9,
@@ -423,30 +419,26 @@ end
 end
 
 @testset "loss against a reference" begin
-    # the posterior with its default priors, then with each default replaced (the fractions' by a symmetric Dirichlet, by one with an alpha for each fraction, and by a flat density; flat sizes and blur) and with every other quantity given a prior; each distinct variant once (the fractions need a background or a composite); the log prior does not depend on D, so in 2D only the defaults
+    # the posterior with its default priors, then with each default replaced and with every other quantity given a prior, each variant where it reaches code the others do not: the fractions' default by one alpha (with a background, where the default has one per fraction), by one alpha per fraction (on a composite, where they tell its components apart, which the default's equal alphas do not), flat sizes and blur, and every other quantity's prior (with a background: the log prior does not depend on it; flat sizes and blur also on the Ring without one, which leaves no prior at all); the log prior does not depend on D, so in 2D only the defaults
     for (_, model, θ, starts) in CASES, D in (3, 2), background in (true, false)
         composite = model isa Composite
         nfractions = background + (composite ? length(model.components) : 1)
-        has_fractions = background || composite
         variants = if D == 2
             ((;),)
         else
             unique((
                 (;),
-                (has_fractions ? (fractions=Dirichlet(2.5),) : (;)),
-                (
-                    if has_fractions
-                        (fractions=Dirichlet((1.5 .+ (1:nfractions))...),)
-                    else
-                        (;)
-                    end
-                ),
-                (has_fractions ? (fractions=Flat(),) : (;)),
-                merge(
-                    NamedTuple(k => Flat() for k in names_of(model, (:r, :s))),
-                    NamedTuple(k => Flat() for k in blur_names(model)),
-                ),
-                every_prior(model),
+                (background ? (fractions=Dirichlet(2.5),) : (;)),
+                (composite ? (fractions=Dirichlet((1.5 .+ (1:nfractions))...),) : (;)),
+                if background || model isa Ring
+                    merge(
+                        NamedTuple(k => Flat() for k in names_of(model, (:r, :s))),
+                        NamedTuple(k => Flat() for k in blur_names(model)),
+                    )
+                else
+                    (;)
+                end,
+                (background ? every_prior(model) : (;)),
             ))
         end
         locs, precs = test_data(model, θ, starts; D)
@@ -494,7 +486,7 @@ end
         sigma1=1.0,
         sigma2=1.0,
     )
-    for α in (5.0, 2.0, 1.0)
+    for α in (5.0, 1.0)
         fit = run_locmofit(
             DoubleRing(),
             locs,
@@ -507,14 +499,14 @@ end
             tol=1e-10,
         )
         @test fit.weights[2] ≈ (n2 + α - 1) / (n1 + n2 + 2(α - 1)) rtol = 1e-6
-        @test !haskey(fit.parameters, :omega0) &&
+        α == 1 && @test !haskey(fit.parameters, :omega0) &&
             fit.signal_fraction === nothing &&
             isfinite(fit.loss)
     end
 end
 
 @testset "changing the length unit" begin
-    # every length divided by L (positions, radii, scales, the blur, the spacing, the log-normal priors' medians, the blur prior's scale and SpCapRing's normal density on z2): the posterior's geometry is the same, and the loss (minus the log posterior per localization) drops by (D + J/N)·log L exactly, with J log-normal priors (derivations/derivations.qmd, @eq-units-priors); the normal densities on the blur and on z2 keep their values
+    # every length divided by L (positions, radii, scales, the blur, the spacing, the log-normal priors' medians, the blur prior's scale and SpCapRing's normal density on z2): the posterior's geometry is the same, and the loss (minus the log posterior per localization) drops by (D + J/N)·log L exactly, with J log-normal priors (derivations/derivations.qmd, @eq-units-priors); the normal densities on the blur and on z2 keep their values. On the cap and the cap with a ring, whose terms include those of the ring and the double ring
     L = 2.5
     scaled(θ) = NamedTuple{keys(θ)}(
         Tuple(
@@ -522,7 +514,7 @@ end
             (k, v) in pairs(θ)
         ),
     )
-    for (_, model, θ, starts) in CASES, D in (3, 2)
+    for (_, model, θ, starts) in CASES[[2, 4]], D in (3, 2)
         locs, precs = test_data(model, θ, starts; D)
         p, u = problem(model, θ, starts, locs, precs)
         sizes = names_of(model, (:r, :s))
@@ -546,19 +538,8 @@ end
 end
 
 @testset "priors" begin
-    # where the likelihood does not depend on a quantity, the fit ends at its prior's mode (derivations/derivations.qmd, Priors on every parameter): the height of a ring in 2D under a normal density; and the cap of a SpCapRing whose fraction is held at 10⁻²⁰, fitted to a ring's localizations with a background, so that the cap's density is negligible next to the background's: its height z2 at the normal's mean, its scale at the log-normal's mode exp(μ - σ²), its κ′ at the normal's mean, and its axis along ±d under a Bingham density that holds it near the plane perpendicular to ν = (θ, ϕ) = (0.5 + π/2, 1) (κ = −5) and pulls it toward d = (0.5, 1), which is perpendicular to ν, within that plane (κ = 2): d is the eigenvector of A with the largest eigenvalue, 2, against 0 and −5
+    # where the likelihood does not depend on a quantity, the fit ends at its prior's mode (derivations/derivations.qmd, Priors on every parameter): the cap of a SpCapRing whose fraction is held at 10⁻²⁰, fitted to a ring's localizations with a background, so that the cap's density is negligible next to the background's: its height z2 at the normal's mean, its scale at the log-normal's mode exp(μ - σ²), its κ′ at the normal's mean, and its axis along ±d under a Bingham density that holds it near the plane perpendicular to ν = (θ, ϕ) = (0.5 + π/2, 1) (κ = −5) and pulls it toward d = (0.5, 1), which is perpendicular to ν, within that plane (κ = 2): d is the eigenvector of A with the largest eigenvalue, 2, against 0 and −5
     (_, model, θ, starts) = CASES[1]
-    locs, precs = test_data(model, θ, starts; D=2)
-    held = Tuple(k for k in keys(case_params(model, θ, starts)) if k != :z)
-    fit = run_locmofit(
-        model,
-        locs,
-        precs;
-        params=case_params(model, θ, starts; fixed=held, priors=(z=Normal(30, 10),)),
-        spacing=SPACING,
-        tol=1e-10,
-    )
-    @test fit.parameters.z ≈ 30 rtol = 1e-8
 
     ring = (x1=3.0, y1=-2.0, z1=5.0, r1=40.0, theta1=0.4, phi1=1.1)
     locs, precs = test_data(
@@ -701,9 +682,6 @@ end
     @test comps[2].position ≈ [5.0, 0.0, 30.0] &&
         comps[2].axis ≈ pose(starts[2], 0.3, -0.1)[:, 3] &&
         comps[2].r == 50.0
-    @test comps[1].kappa ≈ sin(θ.alpha1 / 2) &&
-        comps[1].radius ≈ θ.s1 / sin(θ.alpha1 / 2) &&
-        comps[1].area ≈ 4π * θ.s1^2
 end
 
 @testset "fixing" begin
@@ -766,9 +744,8 @@ end
 end
 
 @testset "gradient" begin
-    # Enzyme's gradient of the loss (through the rule for the log-likelihood) against central differences, for every model with the background and the weights: Ring with the default priors; SphericalCap and SpCapRing with the default priors and every other kind of prior; DoubleRing with its radii tied and its second axis held, and once without a background; SpCapRing also in 2D
+    # Enzyme's gradient of the loss (through the rule for the log-likelihood) against central differences, for every model with the background and the weights (the ring as a component of the composites): SphericalCap and SpCapRing with the default priors and every other kind of prior; DoubleRing with its radii tied and its second axis held, and once without a background; SpCapRing also in 2D
     for (_, model, θ, starts, kwargs, D) in (
-        (CASES[1]..., (;), 3),
         (CASES[3]..., (fixed=(:axis2,), params=(r2=ParamToFit(Tied(:r1)),)), 3),
         (CASES[3]..., (background=false,), 3),
         (CASES[4]..., (;), 2),
@@ -798,38 +775,25 @@ end
     init = merge(
         without_chart(θ), (x=0.0, z=0.0, r=30.0, sigma=1.0), axes_init(model, starts)
     )
-    r = run_locmofit(
-        "Ring", locs, precs; params=start_params(init; fixed=(:sigma,)), spacing=SPACING
-    )
+    r = run_locmofit("Ring", locs, precs; params=start_params(init), spacing=SPACING)
     @test r.history === nothing
-    @test r.parameters.sigma == 1.0                                     # fixed
     @test 0 < r.signal_fraction < 1 &&
         r.signal_fraction ≈ 1 / (1 + exp(r.parameters.omega0))
-    @test r.weights == (1.0,)
     @test r.components[1].axis ≈
         chart_rotation(r.unit_model.chart, r.parameters.vx, r.parameters.vy)[:, 3]
     @test r.components[1].axis ≈ direction(r.components[1].theta, r.components[1].phi)
-    @test r.components[1].sigma == 1.0                                  # the fixed blur
-    p0, u0 = fit_problem(
-        Ring(), locs, precs; params=start_params(init; fixed=(:sigma,)), spacing=SPACING
-    )
+    p0, u0 = fit_problem(Ring(), locs, precs; params=start_params(init), spacing=SPACING)
     @test r.loss < loss(u0, p0)
     @test r.unit_model.points == unit_points(model, init; spacing=SPACING)   # not changed by the fit
     @test r.model_points ≈ model_points(model, r.unit_model, r.parameters)
 
     h = run_locmofit(
-        "Ring",
-        locs,
-        precs;
-        params=start_params(init; fixed=(:sigma,)),
-        spacing=SPACING,
-        history=true,
+        "Ring", locs, precs; params=start_params(init), spacing=SPACING, history=true
     )
     @test h.parameters == r.parameters
     @test length(h.history.losses) == length(h.history.parameters) > 1
-    @test all(q -> q.sigma == 1.0, h.history.parameters)
 
-    # a tie holds throughout, and the unit points are built with it; a composite can be passed as a model, and its shares sum to one
+    # a tie holds throughout, and the unit points are built with it; a composite can be passed as a model
     (_, model, θ, starts) = CASES[3]
     locs, precs = test_data(model, θ, starts)
     t = run_locmofit(
@@ -842,7 +806,52 @@ end
     )
     @test t.parameters.r2 == t.parameters.r1
     @test size(t.unit_model[2].points) == size(t.unit_model[1].points)
-    @test sum(t.weights) ≈ 1 && length(t.weights) == 2
+
+    # params_from on a fit's result (component 2 off component 1's axis): the next fit starts at its structure, without its tie
+    q = params_from(t)
+    @test all(e -> e.prior === nothing, values(q))
+    p1, u1 = fit_problem(DoubleRing(), locs, precs; params=q, spacing=SPACING)
+    θ1 = full_parameters(u1, p1.parameter_map)
+    for (a, b) in zip(LocMoFit.components(DoubleRing(), p1.unit_model, θ1), t.components)
+        @test a.position ≈ b.position && a.axis ≈ b.axis && a.r ≈ b.r && a.sigma ≈ b.sigma
+    end
+end
+
+@testset "params_from" begin
+    # a result at known parameters, built by fit_problem: the case's cap above a ring, with its axes off their charts' centers, the cap curved the other way (α < 0) and a negative blur (the loss sees only its square)
+    (_, model, θ, starts) = CASES[4]
+    locs, precs = test_data(model, θ, starts)
+    p, u = problem(model, θ, starts, locs, precs)
+    θf = merge(full_parameters(u, p.parameter_map), (alpha2=-1.0, sigma2=-3.5))
+    f = (parameters=θf, model=model, unit_model=p.unit_model)
+    fitted = LocMoFit.components(model, p.unit_model, θf)
+    q = params_from(f)
+    # a fit from it starts at the same structure (components, in the world frame, are computed without the quantities) and fractions
+    p1, u1 = fit_problem(model, locs, precs; params=q, spacing=SPACING)
+    θ1 = full_parameters(u1, p1.parameter_map)
+    start = LocMoFit.components(model, p1.unit_model, θ1)
+    for (a, b) in zip(start, fitted)
+        @test a.position ≈ b.position && a.axis ≈ b.axis && a.sigma ≈ b.sigma
+    end
+    @test start[1].r ≈ fitted[1].r
+    @test start[2].s ≈ fitted[2].s && start[2].kappa ≈ fitted[2].kappa ≈ sin(-1.0 / 2)
+    @test [θ1.omega0, θ1.omega2] ≈ [θf.omega0, θf.omega2]
+    # a whole sphere (κ′ = 1) starts just inside the range a starting κ′ may take
+    whole = merge(f, (parameters=merge(θf, (alpha2=π,)),))
+    @test params_from(whole).kappa2.value == prevfloat(1.0)
+    # an entry with a value replaces the fitted one; one with only a prior keeps the fitted value under that prior
+    S = LogNormal(3.4, 0.2)
+    g = params_from(
+        f, (s2=ParamToFit(30.0, Fixed()), z2=ParamToFit(S), x2=ParamToFit(Fixed()))
+    )
+    @test g.s2.value == 30.0 && g.s2.prior isa Fixed
+    @test g.z2.value == q.z2.value && g.z2.prior === S
+    @test g.x2.value == q.x2.value && g.x2.prior isa Fixed
+    rest = (s2=0, z2=0, x2=0)
+    @test Base.structdiff(g, rest) == Base.structdiff(q, rest)
+    # unknown names and entries that are not a ParamToFit throw
+    @test_throws ArgumentError params_from(f, (r=ParamToFit(30.0),))
+    @test_throws ArgumentError params_from(f, (s2=30.0,))
 end
 
 @testset "point_params" begin

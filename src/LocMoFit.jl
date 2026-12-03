@@ -20,7 +20,7 @@ include("start.jl")
 include("loss.jl")
 include("rules.jl")
 
-export Ring, SphericalCap, Composite, DoubleRing, SpCapRing, run_locmofit
+export Ring, SphericalCap, Composite, DoubleRing, SpCapRing, run_locmofit, params_from
 export ParamToFit, Flat, Normal, LogNormal, Dirichlet, Watson, Bingham, Fixed, Tied
 
 # BFGS rather than L-BFGS: with a few tens of parameters its n×n matrix costs nothing, and it is insensitive to the parameters' different scales (nm, radians, 1/nm), which DynMoFit found to matter for L-BFGS (DynMoFit.jl/DESIGN.md)
@@ -184,6 +184,77 @@ function pose_summary(position, n)
 end
 
 """
+    params_from(fit, params=(;))
+
+The `params` that start a new fit at the result `fit` of [`run_locmofit`](@ref), such as the next stage of a staged fit: every quantity of its model as a [`ParamToFit`](@ref) of its fitted value, in the quantity's own terms (a size's magnitude, a cap's `kappa`, an axis as `(theta, phi)`, the fractions as a tuple). Each entry of `params` replaces one: with a value, that value; with only a prior (`ParamToFit(prior)`), the fitted value under that prior. The fit's own priors, held values and ties are not kept, so that every fit states its own: give them again in `params`. A cap fitted at `kappa` = ±1 (the whole sphere) starts just inside that range, since a starting `kappa` must lie in (−1, 1).
+
+The position and axis of a component k > 1 are given in the frame the new fit builds for component 1 from its axis `axis1`, which is turned about that axis relative to the fitted one's frame, so they differ from the fitted parameters unless the component lies on the axis; a value given for `axis1` in `params` carries them along. The new fit starts at the same structure, but its points can be turned about each axis in the same way, so its loss at the start can differ from `fit.loss` by the sampling of the points (up to about 10⁻⁴ per localization at a spacing of 3 nm).
+"""
+function params_from(fit, params::NamedTuple=NamedTuple())
+    θ, unit = fit.parameters, fit.unit_model
+    table = quantities(fit.model, haskey(θ, :omega0))
+    T = frame_turn(fit.model, θ, unit)
+    own = merge(
+        NamedTuple(
+            name => ParamToFit(fitted_value(q, θ, unit, T)) for (name, (q, _)) in table
+        ),
+        turned_positions(fit.model, θ, T),
+    )
+    for k in keys(params)
+        haskey(own, k) || throw(
+            ArgumentError(
+                "unknown quantities ($k,); the quantities of this fit are $(keys(own))"
+            ),
+        )
+    end
+    given = map(keys(params), values(params)) do k, p
+        p isa ParamToFit ||
+            throw(ArgumentError("params.$k must be a ParamToFit, got $(repr(p))"))
+        return k => (p.value === nothing ? ParamToFit(own[k].value, p.prior) : p)
+    end
+    return merge(own, NamedTuple(given))
+end
+
+# The rotation T from component 1's fitted frame R₁ (the chart's frame turned by its chart coordinates) to the frame a fit started at its axis n builds, rotmat(n): T = rotmat(n)ᵀ·R₁, a turn about n, so that a vector v in component 1's frame is T·v in the new one. A simple model has no other component.
+frame_turn(::SimpleModel, θ, unit) = nothing
+function frame_turn(c::Composite, θ, unit)
+    p1 = component_parameters(c, θ, Val(1))
+    R₁ = chart_rotation(unit[1].chart, p1.vx, p1.vy)
+    R = rotmat(axis_angles(R₁[:, 3])...)' * R₁
+    # R keeps z, so it is a turn about z; built from its angle, it keeps z exactly, and a component on the axis stays on it
+    sψ, cψ = sincos(atan(R[2, 1], R[1, 1]))
+    return [cψ -sψ 0; sψ cψ 0; 0 0 1]
+end
+
+# the positions of components k > 1 in the new frame of component 1
+turned_positions(::SimpleModel, θ, T) = NamedTuple()
+function turned_positions(c::Composite, θ, T)
+    return merge(
+        (
+            begin
+                names = (Symbol(:x, k), Symbol(:y, k), Symbol(:z, k))
+                v = T * [getfield(θ, n) for n in names]
+                NamedTuple{names}(ParamToFit.((v[1], v[2], v[3])))
+            end for k in 2:ncomponents(c)
+        )...,
+    )
+end
+
+# a quantity's fitted value in its own terms, as ParamToFit takes it
+fitted_value(q::Union{Location,Size}, θ, unit, T) = quantity(q, θ)
+function fitted_value(q::Curvature, θ, unit, T)
+    return clamp(quantity(q, θ), -prevfloat(1.0), prevfloat(1.0))
+end
+# the axis in its chart's frame, turned by the chart's frame R₀ into the world (component 1) or component 1's fitted frame and by T into its new frame (k > 1)
+function fitted_value(q::Axis{k}, θ, unit, T) where {k}
+    m = collect(quantity(q, θ))
+    return k == 1 ? axis_angles(first_chart(unit) * m) : axis_angles(T * unit[k].chart * m)
+end
+first_chart(unit::Tuple) = unit[1].chart
+first_chart(unit) = unit.chart
+fitted_value(q::Fractions, θ, unit, T) = exp.(quantity(q, θ))
+
+"""
     objective(p, u₀)
 
 The `OptimizationFunction` of a fit: [`loss`](@ref) and its Enzyme gradient. The line search asks for the value at a trial point and, once it accepts the point (nearly always the first one), for the gradient there. A gradient comes with its value and costs less than two values, so every value is computed with its gradient, which is kept for the call that follows.
@@ -226,7 +297,7 @@ Fit `model` to one site's localizations by maximizing the posterior of derivatio
     - `axis`: the axis, as `(theta, phi)`, its polar angle and azimuth; for component k > 1, in component 1's frame. `Flat()`, uniform on the sphere; it takes a `Watson` or `Bingham` density. It is fitted as the coordinates `vx`, `vy` of a tangent chart centered on its starting value.
     - `sigma`: the blur, in nm, added in quadrature to the precisions of the model's Gaussians; each component of a composite has its own (`sigma1`, `sigma2`, …), since parts such as a ring and a cap can be spread differently; to share one, tie them (`sigma2=ParamToFit(Tied(:sigma1))`). `Normal(0, 20)` on each, a half-normal of its magnitude with scale 20 nm (derivations/derivations.qmd, @eq-halfnormal). On crowded sites a composite fitted with free blurs from a rough start can end in a worse optimum, one component spread wide over most of the localizations; fitting with the blurs tied first and then freeing them from that fit avoids it (DESIGN.md, A blur per component).
     - `fractions` (with a background or several components): the fractions of the localizations from the background and from each component, as a tuple `(f0, f1, …, fK)` (without a background `(f1, …, fK)`, the components' shares), positive numbers of which only the ratios count. `Dirichlet(2, 5, …, 5)` (`Dirichlet(5)` without a background): as much as 1 background localization and 4 from each component, so that the background and every component keep some of the localizations and no component can be switched off. On the signal fraction π = 1 − f0 it acts as K·4 signal localizations and 1 background one, so that for one component it is the Beta(5, 2) density of π (mode 0.8) and for two pulls π toward 8/9; it moves a component's share w of the signal by K(α − 1)(1/K − w)/(n + K(α − 1)) for n signal localizations and α = 5 (with two components and 100 signal localizations, a share of 0.3 becomes 0.315).
-  `Fixed()` holds a quantity at its value and `Tied(:r1)` at another quantity's value throughout (derivations/derivations.qmd, Fixed and tied values). A starting value not given is estimated from the localizations ([`estimate_start`](@ref); derivations/derivations.qmd, Starting values from the data), unless the quantity is fixed or tied: then, and wherever nothing is estimated, it starts from its default (`default_parameters`, plus a background fraction of 0.1 with a background). The estimate covers a `Ring`, a `SphericalCap` and a composite of two of them sharing an axis (such as `DoubleRing` and `SpCapRing`): in 3D the position, the axis and the shape, and for a composite the second component's distance along the axis (`z2`) and the shares; in 2D only the position, unless an axis is given in the image plane (its `theta` = π/2, a side view): then the same as in 3D but the height, along the given axis, which points from component 1 to component 2, with a cap bending away from it (κ′ ≥ 0). Any other model gets only the position of component 1, at the weighted center of the localizations. The blur and the background fraction start from their defaults, and an axis not estimated from (0, 0), along z. An axis given for component 1, or held, is used instead of the estimated one, and the shape is estimated along it.
+  `Fixed()` holds a quantity at its value and `Tied(:r1)` at another quantity's value throughout (derivations/derivations.qmd, Fixed and tied values). A starting value not given is estimated from the localizations ([`estimate_start`](@ref); derivations/derivations.qmd, Starting values from the data), unless the quantity is fixed or tied: then, and wherever nothing is estimated, it starts from its default (`default_parameters`, plus a background fraction of 0.1 with a background). The estimate covers a `Ring`, a `SphericalCap` and a composite of two of them sharing an axis (such as `DoubleRing` and `SpCapRing`): in 3D the position, the axis and the shape, and for a composite the second component's distance along the axis (`z2`) and the shares; in 2D only the position, unless an axis is given in the image plane (its `theta` = π/2, a side view): then the same as in 3D but the height, along the given axis, which points from component 1 to component 2, with a cap bending away from it (κ′ ≥ 0). Any other model gets only the position of component 1, at the weighted center of the localizations. The blur and the background fraction start from their defaults, and an axis not estimated from (0, 0), along z. An axis given for component 1, or held, is used instead of the estimated one, and the shape is estimated along it. To start a fit where another ended, such as the next stage of a staged fit, take `params` from [`params_from`](@ref).
 - `max_iter`: the most iterations the optimizer takes.
 - `tol`: the fit has converged when no component of the gradient of [`loss`](@ref) exceeds `tol`. The default, 1e-4, leaves the parameters much closer to the optimum than their statistical error (a position within about 0.005 nm for a ring of 100 localizations, whose error is about 0.7 nm).
 - `spacing`: the distance between model points, in nm. The points are generated once, from the starting values, and stay fixed during the fit.

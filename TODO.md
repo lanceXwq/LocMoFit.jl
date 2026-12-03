@@ -30,5 +30,5 @@
 2. 2D starts without an axis in the image plane: only the position (a side view along a given axis is estimated since 2026-12-03, DESIGN.md); a 2D ring started untilted stays untilted, since the projection is even in the tilt.
 3. The prior types' names clash with Distributions.jl's.
 4. A helper to choose `spacing`.
-5. Features of MATLAB LocMoFit still open (several channels, scale, point weights, passing parameters between fits, cascades, AIC, the expected log-likelihood, confidence intervals): see `MATLAB_DIFFERENCES.md`.
+5. Features of MATLAB LocMoFit still open (several channels, scale, point weights, cascades, AIC, the expected log-likelihood, confidence intervals): see `MATLAB_DIFFERENCES.md`.
 6. **The background density from outside the site.** With the localizations as a point process of intensity β + S·p_s(x) (β the background density, S the expected signal count), the log-likelihood is Σ log(β + S p_s(xᵢ)) − βV − S∫_ROI p_s; with β given rather than fitted, βV is a constant, so the ROI's volume drops out of the fit, and the last term accounts for signal cut off at the ROI's edge. β could come from SMAPpy, which may have a rough estimate of the background density (localizations per volume away from structures, or around each ROI). A background that varies across the cell makes one β wrong.
