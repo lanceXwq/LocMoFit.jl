@@ -19,9 +19,11 @@ include("composite.jl")
 include("start.jl")
 include("loss.jl")
 include("rules.jl")
+include("structures.jl")
 
 export Ring, SphericalCap, Composite, DoubleRing, SpCapRing, run_locmofit, params_from
 export ParamToFit, Flat, Normal, LogNormal, Dirichlet, Watson, Bingham, Fixed, Tied
+export Structure, YeastEndocyticSite
 
 # BFGS rather than L-BFGS: with a few tens of parameters its n×n matrix costs nothing, and it is insensitive to the parameters' different scales (nm, radians, 1/nm), which DynMoFit found to matter for L-BFGS (DynMoFit.jl/DESIGN.md)
 const BFGS_BACKTRACKING = BFGS(; linesearch=Optim.LineSearches.BackTracking())
@@ -287,7 +289,7 @@ end
     run_locmofit(model, locs, loc_precisions; params, max_iter, tol, spacing, point_params, dtype, background,
                  fov_volume, history)
 
-Fit `model` to one site's localizations by maximizing the posterior of derivations/derivations.qmd: a mixture of the structure and a uniform background, with a prior on every quantity (@eq-full-posterior), by BFGS with a backtracking line search (gradients by Enzyme). `model` is a [`Model`](@ref), such as `Ring()` or `Composite(Ring(), SphericalCap())`, or the name of a function in LocMoFit that returns one, such as `"Ring"` or `"DoubleRing"`. A fit runs on one thread. Fitting many sites in threads (`Threads.@threads`) is much faster, but has rarely crashed Julia with memory corruption, for reasons not yet known; separate processes are safe.
+Fit `model` to one site's localizations by maximizing the posterior of derivations/derivations.qmd: a mixture of the structure and a uniform background, with a prior on every quantity (@eq-full-posterior), by BFGS with a backtracking line search (gradients by Enzyme). `model` is a [`Model`](@ref), such as `Ring()` or `Composite(Ring(), SphericalCap())`, or the name of a function in LocMoFit that returns one, such as `"Ring"` or `"DoubleRing"`. A biological [`Structure`](@ref), such as `YeastEndocyticSite()` (or its name), is fitted with its own priors and stages instead (its own method). A fit runs on one thread. Fitting many sites in threads (`Threads.@threads`) is much faster, but has rarely crashed Julia with memory corruption, for reasons not yet known; separate processes are safe.
 
 - `locs`, `loc_precisions`: `D×N` positions and per-axis precisions (standard deviations), in nm, with `D ∈ {2, 3}`. A 2D fit uses the first two coordinates of the model.
 - `params`: a `NamedTuple` of [`ParamToFit`](@ref), the starting value and the prior of each quantity it names, both in the quantity's own terms; an unknown name throws. A component k of a composite has its number appended to its quantities' names (`x1`, `r1`, `axis2`, …). The quantities and their default priors:

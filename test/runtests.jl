@@ -854,6 +854,63 @@ end
     @test_throws ArgumentError params_from(f, (s2=30.0,))
 end
 
+@testset "structures" begin
+    # a yeast endocytic site is its two stages written out: a cap above a ring seen from the side in 2D, along an axis in the image plane; stage 1 from the estimate with the cap held as a 40 nm half-sphere and the blurs tied, stage 2 from stage 1's fit with everything free; in both the axis under the Bingham density about the given axis, the cap coaxial, its size under the log-normal (YeastEndocyticSite's docstring)
+    (_, model, θ, _) = CASES[4]
+    axis = (π / 2, 1.1)
+    θ = merge(θ, (vx1=0.0, vy1=0.0, x2=0.0, y2=0.0, z2=120.0, vx2=0.0, vy2=0.0))
+    locs, precs = test_data(model, θ, (axis, (0.0, 0.0)); D=2)
+    s, κ = 40 / sqrt(2), 1 / sqrt(2)
+    prior = Bingham(Watson(0.0, 0.0, -1e3), Watson(axis..., 1 / (2 * deg2rad(25)^2)))
+    coaxial = (
+        x2=ParamToFit(0.0, Fixed()),
+        y2=ParamToFit(0.0, Fixed()),
+        axis2=ParamToFit((0.0, 0.0), Fixed()),
+    )
+    by_hand(params) = run_locmofit(
+        SpCapRing(), locs, precs; params, point_params=(r1=50.0, s2=s), spacing=SPACING
+    )
+    f1 = by_hand(
+        merge(
+            (axis1=ParamToFit(axis, prior),),
+            coaxial,
+            (
+                s2=ParamToFit(s, Fixed()),
+                kappa2=ParamToFit(κ, Fixed()),
+                sigma2=ParamToFit(Tied(:sigma1)),
+            ),
+        ),
+    )
+    f2 = by_hand(
+        params_from(
+            f1,
+            merge(
+                (axis1=ParamToFit(prior),),
+                coaxial,
+                (s2=ParamToFit(LogNormal(log(s) + 0.2^2, 0.2)),),
+            ),
+        ),
+    )
+    site = run_locmofit(YeastEndocyticSite(), locs, precs; axis, spacing=SPACING)
+    @test length(site.stages) == 2
+    @test site.stages[1].parameters == f1.parameters
+    @test site.parameters == site.stages[2].parameters == f2.parameters
+    @test site.stages[1].parameters.s2 == s && site.stages[1].components[2].kappa ≈ κ
+    @test site.stages[1].parameters.sigma2 == site.stages[1].parameters.sigma1
+    @test site.parameters.x2 == site.parameters.y2 == 0
+    # its name, as a model's; what it refuses: 3D, an axis out of the image plane, params of its own
+    @test LocMoFit.build_model("YeastEndocyticSite") isa Structure
+    @test_throws ArgumentError run_locmofit(
+        YeastEndocyticSite(), vcat(locs, locs[1:1, :]), vcat(precs, precs[1:1, :]); axis
+    )
+    @test_throws ArgumentError run_locmofit(
+        YeastEndocyticSite(), locs, precs; axis=(1.0, 0.0)
+    )
+    @test_throws ArgumentError run_locmofit(
+        YeastEndocyticSite(), locs, precs; axis, params=(r1=ParamToFit(50.0),)
+    )
+end
+
 @testset "point_params" begin
     # the number of points comes from point_params (ceil(2πr/spacing) for a ring, ceil(4πs²/spacing²) for a cap); the starting values from params, held or not
     (_, model, θ, starts) = CASES[1]

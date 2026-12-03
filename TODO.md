@@ -21,7 +21,7 @@
 
 ### Extensibility
 
-1. **Structures named for biology.** Types such as an endocytic site or a nuclear pore, each holding a geometric model (for example `SpCapRing`), its default priors (the yeast LateSites' `z2` and κ′, a pore's tied radii and ring spacing) and its staged fit plan (what each stage holds, ties and frees; Accuracy 3), so that a user names the structure and gets the recommended fit, while the geometric models stay generic. Mirror it in LocMoFitPy and offer the structures in the SMAPpy plugin.
+1. **Structures named for biology.** `Structure` and `YeastEndocyticSite()` (2D side views) since 2026-12-03 (DESIGN.md, Structures named for biology). Still open: more structures (a nuclear pore: tied radii and the ring spacing), a 3D yeast site, and moving SpCapRing's yeast priors on `z2` and κ′ into the yeast structure once a second structure built on SpCapRing needs other values; how the stages are chosen is Accuracy 3.
 2. **Start from the original LocMoFit's fits.** A helper script (not package code) that reads MATLAB LocMoFit's fitted parameters (for example from an `_sml.mat`) and turns them into starting values in LocMoFit.jl's parametrization.
 
 ## Minor

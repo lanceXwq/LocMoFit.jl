@@ -267,6 +267,20 @@ The estimate's median errors (axis exact / 15° off): the ring's center 6.5 / 12
 
 **Measured** (`../results/LocMoFit.jl/params_from_2026-12-03/`, `check.jl`, `check_log.txt`). A fit started from `params_from(fit)` (with the same `point_params`) on every tutorial site starts with every component's position and axis equal to the fit's to 3·10⁻¹⁴ and its loss within 6·10⁻¹⁴ (rings), 4·10⁻⁹ (double ring), 10⁻⁷ (the cap with a ring) and 7·10⁻⁵ per localization (the cap, whose points are the least symmetric about the axis): the sampling. On the 20 yeast LateSites ROIs, the plugin's two-stage plan with stage 2 from `params_from` ends where the hand-written stage 2 ends (final losses within 5·10⁻¹², the same iterations).
 
+## Structures named for biology (2026-12-03 on the branch `structures`; last reviewed 2026-12-03)
+
+**Why.** The recommended fit of a yeast endocytic site was spread over three places: the geometric model (`SpCapRing`, with its default priors on `z2` and κ′), constants and a staged plan in LocMoFitPy's SMAPpy plugin (the axis's Bingham density, the cap's size prior, the two stages), and the biologist's line along the membrane (the ROI's angle, whose perpendicular is the axis). Only the plugin could run it. A `Structure` holds the model, the priors that hold in every stage (a function of the given axis, since the axis's prior is centered on the line), the stages (what each holds, ties or starts at on top of those priors) and the point parameters, so that a user names the structure and gets the recommended fit from a script, from LocMoFitPy or from SMAPpy, while the geometric models stay generic (TODO.md, Extensibility 1). `run_locmofit(structure, locs, precs; axis)` runs the stages, the first from the estimate along the axis, every later one from the previous fit (`params_from`), and returns the last stage's result with `stages`, every stage's, so that code reading a fit reads a structure's the same way.
+
+**Choices** (the owner's, 2026-12-03):
+
+- One structure for now, `YeastEndocyticSite()`, named for the sites, not their stage: its priors were measured on Pallavi's LateSites (the cap about 150 nm from the ring, a 40 nm half-sphere).
+- From the biologist's line, only its direction (the axis is its perpendicular, from the ring toward the cap): taking the ring's position and radius from the line did no better than the estimate (A side view in 2D).
+- 2D only, seen from the side (the axis in the image plane); in 3D the axis can be estimated from the data, and no 3D structure is needed yet.
+- SpCapRing keeps its default priors on `z2` and κ′ (The cap's priors), which are yeast measurements: moving them into the structure would change every plain SpCapRing fit and the tests' tolerances; they move when a second structure built on SpCapRing needs other values.
+- The stages are data (a tuple of `params`), not code, so a structure states only what differs from stage to stage, and a new one needs no new fitting code.
+
+**Measured** (`../results/LocMoFit.jl/structures_2026-12-03/`, `prototype.jl`, `check.jl`, `check_log.txt`): on the 20 yeast ROIs `YeastEndocyticSite()` gives the hand-written two-stage plan's fits exactly (the same final losses, to the last bit, and the same iterations in both stages); 3D data and an axis out of the image plane are refused. LocMoFitPy's port (`parity_*` there) gives the same stage 1 on all 20 ROIs and the same stage 2 on 19; on ROI 1 its stage 2 stops one iteration earlier (83 against 84), the loss 2.6·10⁻⁷ per localization and the parameters up to 8·10⁻³ nm apart, since the `params_from` start differs between the packages in its last bits and that fit meets the stopping test at its boundary.
+
 ## Using LocMoFit.jl from SMAPpy (2026-11-13; last reviewed 2026-11-17)
 
 **The question.** SMAPpy fits through LocMoFitPy, with the plugin LocMoFitPy ships. Calling LocMoFit.jl instead, through juliacall (`jlbridge.py`), would spare porting each new feature. What would it cost? Not adopted; recorded here for when the question comes back.
