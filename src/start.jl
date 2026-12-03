@@ -4,11 +4,12 @@ const START_COARSE = 100            # candidate axes spread over the hemisphere
 const START_FINE = 64               # candidate axes around the best coarse one,
 const START_CONE = deg2rad(25)      # within this angle of it
 const START_MAX_KAPPA = 0.95        # |κ′| of a starting cap, which keeps it off the whole sphere (α = ±π), where the fit's slope in α vanishes
+const START_IN_PLANE = 1e-3         # |n_z| below which an axis given for a 2D site lies in the image plane (0.06°), so that the site is seen from the side
 
 """
     estimate_start(model, locs, loc_precisions, axis) -> NamedTuple
 
-Starting values for `model` estimated from one site's localizations (`D×N` positions and precisions, nm), in the optimizer's parameters (with the starting axis as `theta`, `phi`): in 3D the position, the starting axis (`theta`, `phi`) and the shape of a `Ring` or a `SphericalCap`, and for a composite of two of them sharing an axis also the second component's shape and distance along the axis (`z2`) and the shares (`omega2`); in 2D only the position. `axis`, a unit vector or `nothing`, is a starting axis given by the user, along which the rest is estimated; with `nothing` the axis is estimated too. Any other model gets only the position of its component 1, at the weighted center of the localizations, so that its fit starts at the site rather than at the origin; the rest starts from its defaults. Values that come out undefined (too few localizations) are left out.
+Starting values for `model` estimated from one site's localizations (`D×N` positions and precisions, nm), in the optimizer's parameters (with the starting axis as `theta`, `phi`): in 3D the position, the starting axis (`theta`, `phi`) and the shape of a `Ring` or a `SphericalCap`, and for a composite of two of them sharing an axis also the second component's shape and distance along the axis (`z2`) and the shares (`omega2`); in 2D only the position, unless `axis` lies in the image plane (a side view): then the same as in 3D but the height `z`, from the heights along the axis and the spread across it. `axis`, a unit vector or `nothing`, is a starting axis given by the user, along which the rest is estimated; with `nothing` the axis is estimated too (in 3D). In 2D, the axis's direction tells the parts apart: it points from component 1 to component 2, and a cap bends with κ′ ≥ 0. Any other model gets only the position of its component 1, at the weighted center of the localizations, so that its fit starts at the site rather than at the origin; the rest starts from its defaults. Values that come out undefined (too few localizations) are left out.
 """
 function estimate_start(m::Model, locs, loc_precisions, axis)
     return position_start(m, locs, loc_precisions)
@@ -26,7 +27,10 @@ position_names(::Composite, D) = D == 2 ? (:x1, :y1) : (:x1, :y1, :z1)
 function estimate_start(m::Union{Ring,SphericalCap}, locs, loc_precisions, axis)
     f = site_frame(locs, loc_precisions)
     f === nothing && return NamedTuple()
-    size(locs, 1) == 2 && return finite_values((x=f.center[1], y=f.center[2]))
+    if size(locs, 1) == 2
+        side_view(axis) || return finite_values((x=f.center[1], y=f.center[2]))
+        return finite_values(side_start(m, f, axis))
+    end
     n = axis === nothing ? principal_axis(f) : axis
     return finite_values(simple_start(m, f, n, axis === nothing))
 end
@@ -39,7 +43,10 @@ function estimate_start(
         return position_start(c, locs, loc_precisions)
     f = site_frame(locs, loc_precisions)
     f === nothing && return NamedTuple()
-    size(locs, 1) == 2 && return finite_values((x1=f.center[1], y1=f.center[2]))
+    if size(locs, 1) == 2
+        side_view(axis) || return finite_values((x1=f.center[1], y1=f.center[2]))
+        return finite_values(side_start(c, f, axis))
+    end
     s = AxisScores(f)
     n, first_low =
         axis === nothing ? search_axis(parts, s) : (axis, score!(s, parts, axis)[2])
@@ -73,17 +80,19 @@ function estimate_start(
     return finite_values(start)
 end
 
-# the names estimate_start gives a model in D dimensions, so that fit_problem can skip it when they are all given
-start_names(m::Model, D) = position_names(m, D)
-function start_names(m::Union{Ring,SphericalCap}, D)
-    D == 2 && return (:x, :y)
-    return (:x, :y, :z, keys(shape_parameters(m, Float64))..., :theta, :phi)
+# the names estimate_start gives a model in D dimensions with the given axis, so that fit_problem can skip it when they are all given
+start_names(m::Model, D, axis) = position_names(m, D)
+function start_names(m::Union{Ring,SphericalCap}, D, axis)
+    D == 2 && !side_view(axis) && return (:x, :y)
+    names = (:x, :y, :z, keys(shape_parameters(m, Float64))..., :theta, :phi)
+    return D == 2 ? Tuple(k for k in names if k != :z) : names
 end
-function start_names(c::Composite{<:Tuple{SimpleModel,SimpleModel}}, D)
+function start_names(c::Composite{<:Tuple{SimpleModel,SimpleModel}}, D, axis)
     all(p -> p isa Union{Ring,SphericalCap}, c.components) || return position_names(c, D)
-    D == 2 && return (:x1, :y1)
+    D == 2 && !side_view(axis) && return (:x1, :y1)
     s1, s2 = (keys(suffixed(shape_parameters(c.components[k], Float64), k)) for k in 1:2)
-    return (:x1, :y1, :z1, :theta1, :phi1, s1..., :z2, s2..., :omega2)
+    names = (:x1, :y1, :z1, :theta1, :phi1, s1..., :z2, s2..., :omega2)
+    return D == 2 ? Tuple(k for k in names if k != :z1) : names
 end
 
 function suffixed(shape::NamedTuple, k)
@@ -179,6 +188,74 @@ function part_start(::SphericalCap, f, s, G, n)
     a, b = parabola(s.w[G], s.ρ2[G])
     sc, α = cap_shape(f.rel[:, G] .- a * n, f.var[:, G], f.c[G], b)
     return f.center + a * n, (s=sc, alpha=α)
+end
+
+# A 2D site seen from the side, along a given axis in the image plane (derivations/derivations.qmd, A side view in 2D)
+
+# whether an axis given for a 2D site lies in the image plane
+side_view(axis) = axis !== nothing && abs(axis[3]) < START_IN_PLANE
+
+# the axis n in the image plane, the direction m across it, and each localization's height ζ along n, its component u across it, and their precision variances (along, across)
+function side_heights(f, axis)
+    n = [axis[1], axis[2]] ./ hypot(axis[1], axis[2])
+    m = [-n[2], n[1]]
+    ζ = vec(n' * f.rel)
+    u = vec(m' * f.rel)
+    along = vec((n .^ 2)' * f.var)
+    across = vec((m .^ 2)' * f.var)
+    return (; n, ζ, u, along, across)
+end
+
+# a group G's excess mean square across the axis, U_G, its excess variance of the heights, V_G, and its weighted mean height (@eq-start-side-moments)
+function side_moments(v, c, G)
+    S = sum(i -> c[i], G)
+    U = sum(i -> c[i] * (v.u[i]^2 - v.across[i]), G) / S
+    ζ̄ = sum(i -> c[i] * v.ζ[i], G) / S
+    V = sum(i -> c[i] * ((v.ζ[i] - ζ̄)^2 - v.along[i]), G) / S
+    return U, V, ζ̄
+end
+
+# the height of a part's reference point (a ring's center, a cap's apex) along the axis, and its shape, from its group G
+function side_part(::Ring, v, c, G)
+    U, _, _ = side_moments(v, c, G)
+    return median_of(v.ζ[G]), (r=sqrt(max(2U, 1.0)),)        # @eq-start-side-ring
+end
+function side_part(::SphericalCap, v, c, G)
+    U, V, ζ̄ = side_moments(v, c, G)
+    δ = sqrt(12 * max(V, 0.0))                               # the depth, @eq-start-side-depth
+    s = sqrt(max(U + δ^2 / 6, 1.0))                          # @eq-start-side-cap
+    return ζ̄ + δ / 2, (s=s, alpha=2asin(min(δ / (2s), START_MAX_KAPPA)))
+end
+
+function side_start(m::SimpleModel, f, axis)
+    v = side_heights(f, axis)
+    t, shape = side_part(m, v, f.c, eachindex(f.c))
+    p = f.center .+ t .* v.n
+    θ, ϕ = axis_angles(axis)
+    return (x=p[1], y=p[2], shape..., theta=θ, phi=ϕ)
+end
+
+# two parts: the heights split at the largest between-group variance, the lower group component 1's, since the given axis points from component 1 to component 2
+function side_start(c::Composite, f, axis)
+    parts = c.components
+    v = side_heights(f, axis)
+    order = sortperm(v.ζ)
+    k = largest_between_variance(v.ζ, order)
+    g1, g2 = view(order, 1:k), view(order, (k + 1):length(order))
+    t1, shape1 = side_part(parts[1], v, f.c, g1)
+    t2, shape2 = side_part(parts[2], v, f.c, g2)
+    p1 = f.center .+ t1 .* v.n
+    θ, ϕ = axis_angles(axis)
+    return (
+        x1=p1[1],
+        y1=p1[2],
+        theta1=θ,
+        phi1=ϕ,
+        suffixed(shape1, 1)...,
+        z2=t2 - t1,
+        suffixed(shape2, 2)...,
+        omega2=log(length(g2) / length(g1)),
+    )
 end
 
 """

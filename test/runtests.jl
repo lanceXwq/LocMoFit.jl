@@ -967,7 +967,7 @@ end
         θ.z == 0 &&
         θ.r == 50 &&
         p.unit_model.chart[:, 3] ≈ [0, 0, 1]
-    # start_names lists what estimate_start gives, so that fit_problem can skip it when all of them are given
+    # start_names lists what estimate_start gives, so that fit_problem can skip it when all of them are given; in 2D with an axis in the image plane, everything but the height
     for m in (
             Ring(),
             SphericalCap(),
@@ -976,11 +976,54 @@ end
             Composite(SphericalCap(), Ring()),
             Composite(Ring(), Ring(), Ring()),
         ),
-        D in (3, 2)
+        (D, axis) in ((3, nothing), (2, nothing), (2, direction(π / 2, 1.1)))
 
-        @test keys(estimate_start(m, locs[1:D, :], precs[1:D, :], nothing)) ==
-            LocMoFit.start_names(m, D)
+        @test keys(estimate_start(m, locs[1:D, :], precs[1:D, :], axis)) ==
+            LocMoFit.start_names(m, D, axis)
     end
+
+    # a 2D side view along an axis in the image plane (derivations/derivations.qmd, A side view in 2D), on noise-free points with precisions of 10⁻³ nm, whose variances the estimate subtracts and which are negligible here: a ring's center, a cap's apex, sizes and curvature, and the distance between two parts follow exactly from the moments, up to the sampling of the cap (depths at the midpoints of J = 200 equal intervals of [0, 2], each at 8 equally spaced azimuths, so that the mean of cos²φ is exactly 1/2 and the variance of the depths 1/3 − (2/J)²/12, 2.5·10⁻⁵ of it: rtol = 10⁻⁴). The shapes are chosen so that site_frame keeps every point (checked), which keeps the sampling symmetric
+    ns = direction(π / 2, 1.1)
+    Rs = rotation(π / 2, 1.1)                       # turns z to ns
+    tiny(X) = fill(1e-3, size(X))
+    J, A = 200, 8
+    Ucap = reduce(
+        hcat,
+        [
+            [cos(2π * a / A), sin(2π * a / A), (j + 0.5) * 2 / J] for j in 0:(J - 1) for
+            a in 0:(A - 1)
+        ],
+    )
+    side(X) = X[1:2, :]
+    kept_all(X) = length(LocMoFit.site_frame(X, tiny(X)).c) == size(X, 2)
+    sring = side(Rs * (40 .* LocMoFit.unit_ring(Float64, 120)) .+ c)
+    e = estimate_start(Ring(), sring, tiny(sring), ns)
+    @test kept_all(sring) && [e.x, e.y] ≈ c[1:2] && e.r ≈ 40 && angle_of(e) ≈ ns
+    scap = side(Rs * LocMoFit.local_points(SphericalCap(), Ucap, (s=30.0, alpha=2.0)) .+ c)
+    e = estimate_start(SphericalCap(), scap, tiny(scap), ns)
+    @test kept_all(scap) && isapprox([e.x, e.y], c[1:2]; atol=1e-4 * 30)
+    @test isapprox(e.s, 30; rtol=1e-4) && isapprox(sin(e.alpha / 2), sin(1.0); rtol=1e-4)
+    # a cap of κ′ ≥ 0 above a ring with as many points, 100 nm from it along ns: component 1 the lower group, the cap's apex at the top of its heights
+    c1 = c - 50ns
+    both = side(
+        hcat(
+            Rs * (50 .* LocMoFit.unit_ring(Float64, J * A)) .+ c1,
+            Rs * LocMoFit.local_points(SphericalCap(), Ucap, (s=30.0, alpha=1.0)) .+
+            (c1 + 100ns),
+        ),
+    )
+    e = estimate_start(SpCapRing(), both, tiny(both), ns)
+    @test kept_all(both) && isapprox([e.x1, e.y1], c1[1:2]; atol=1e-4 * 100) && e.r1 ≈ 50
+    @test isapprox(e.z2, 100; rtol=1e-4) && isapprox(e.s2, 30; rtol=1e-4)
+    @test isapprox(sin(e.alpha2 / 2), sin(0.5); rtol=1e-4) && abs(e.omega2) < 1e-12
+    # through fit_problem, with the axis given; and an axis out of the image plane gives only the position
+    p, u = fit_problem(
+        SpCapRing(), both, tiny(both); params=(axis1=ParamToFit((π / 2, 1.1)),)
+    )
+    θ = full_parameters(u, p.parameter_map)
+    @test θ.r1 ≈ 50 && isapprox(θ.z2, 100; rtol=1e-4) && θ.z1 == 0
+    e = estimate_start(SpCapRing(), both, tiny(both), direction(π / 2 - 0.01, 1.1))
+    @test keys(e) == (:x1, :y1)
     # a model without an estimate of its shape starts from its defaults, but with component 1 at the localizations' weighted center: here c, about which the two rings are symmetric; the background's fraction starts at 0.1 and the three components' at 0.3 each, so ω₀ = log(0.1/0.3)
     p, u = fit_problem(Composite(Ring(), Ring(), Ring()), two, fill(2.0, size(two)))
     θ = full_parameters(u, p.parameter_map)

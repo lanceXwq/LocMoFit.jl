@@ -27,7 +27,7 @@
 ## Minor
 
 1. The size prior's spread, and per-model defaults.
-2. 2D starts: along a given axis (`z2`, the ring's position); a 2D ring started untilted stays untilted, since the projection is even in the tilt. On yeast ROI 15, whose site sits about 100 nm above the others, the fixed start of the staged yeast protocol covered none of the cap's localizations, and a small change (a weak prior on `z2`) sent its first stage to another optimum with the cap above the ring (`../results/LocMoFit.jl/cap_side_prior_2026-12-01/`); a start placed along the given axis from the localizations would avoid it.
+2. 2D starts without an axis in the image plane: only the position (a side view along a given axis is estimated since 2026-12-03, DESIGN.md); a 2D ring started untilted stays untilted, since the projection is even in the tilt.
 3. The prior types' names clash with Distributions.jl's.
 4. A helper to choose `spacing`.
 5. Features of MATLAB LocMoFit still open (several channels, scale, point weights, passing parameters between fits, cascades, AIC, the expected log-likelihood, confidence intervals): see `MATLAB_DIFFERENCES.md`.

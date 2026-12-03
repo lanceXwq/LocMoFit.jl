@@ -193,7 +193,7 @@ SD 0.1 (the staged protocol's until then) returns its own mean whatever the trut
 
 **Decision (the owner's, 2026-11-29).** Keep the ring with a blur per component. With 60–200 localizations per site and blurs of 10–20 nm, the data cannot tell a round, rectangular or Gaussian cross-section apart, and the new models cost an order of magnitude more for no measurable gain in accuracy. The prototypes stay on the branch `tube-points` (`src/torus.jl`, `src/cylinder shell.jl`, and DynMoSim's shapes) for structures with thicker walls or denser data, where the simulations show they matter.
 
-## Starting values from the data (2026-11-12; last reviewed 2026-11-13)
+## Starting values from the data (2026-11-12; last reviewed 2026-12-03)
 
 **Why.** BFGS climbs to the maximum whose basin holds the start, and the posterior has others: for two rings, one at the axis perpendicular to theirs (`derivations/derivations.qmd`, Starting values from the data). From the fixed defaults (the center at the origin, the axis along z, the default shapes) a quarter to all of the simulated sites below ended at another maximum. `fit_problem` therefore starts every parameter that `init_params` leaves open, and that is neither frozen nor a tie's target, from `estimate_start` (`src/start.jl`). It skips the estimate when all the parameters it gives are set, so a fully specified fit (the benchmarks, the moved start of `test/fit.jl`) costs what it did.
 
@@ -207,7 +207,7 @@ SD 0.1 (the staged protocol's until then) returns its own mean whatever the trut
 - A cap's size is the weighted mean of |x − apex|² − Σ s², over 2. Unweighted, a few dim localizations made it negative on 5 of the cap + ring sites, so s started at the floor of 1 nm, and those fits missed.
 - A model without an estimate of its shape (a composite of one part, or of three or more) gets component 1's position at the weighted center of the localizations (2026-11-13). Its other parameters start from the defaults; without the position, it started at the origin, micrometers from a site in real coordinates.
 - Not adopted: picking one of several starts by the loss at the start (it picked the wrong one on 7 to 26 of 100 sites), and keeping the best of several fits, which costs 3 to 4 fits per site. It was needed only while the ring's score lacked the heights' spread, and could return as an option.
-- 2D: only the position. A 2D ring started untilted stays untilted: its projection is the same tilted either way, so the start is a stationary point of the loss in the tilt (as before, with the defaults).
+- 2D: only the position, unless an axis is given in the image plane (a side view, next section). A 2D ring started untilted stays untilted: its projection is the same tilted either way, so the start is a stationary point of the loss in the tilt (as before, with the defaults).
 
 **Measured** with `benchmarks/start/` (`generate.jl`, then `fit.jl`; `estimate_2026-11-13.txt`) on DynMoSim sites with LocMoFit.jl's benchmark acquisition (shot-noise precisions, 15% background in a 300 nm cube, `fov_volume` = 300³ nm³), every site with its own true parameters:
 
@@ -228,6 +228,30 @@ The axis was tilted up to 60° (rings, double rings) or 45° (caps, cap + ring),
 | SpCapRing, all free | 3 | 98 | 6.0° | 2.2 ms | 8.9 s | 40.6 s |
 
 The estimated axis was never more than 45° off. The 3 fits that missed from the estimated start had the second component free, and the same starts did not miss with it held coaxial; their cap's curvature started low (κ′ about 0.1 against 0.5–0.7), since the noise in ρ² flattens the parabola fitted to it.
+
+## A side view in 2D (2026-12-03 on the branch `start-2d`; last reviewed 2026-12-03)
+
+**Why.** In 2D, `estimate_start` gave only the position, so a 2D fit started its shapes, `z2` and shares from the defaults. On side views (the yeast LateSites ROIs, drawn with a direction line into the cell), the SMAPpy plugin's single fit from the position missed on about half the ROIs, and the staged yeast protocol needed a fixed start tuned to that dataset (ring at y′ = 62.5 nm, `z2` = 182.5 nm), which sent ROI 15, sitting 100 nm off, to another optimum (TODO.md had it as Minor 2). With the axis in the image plane, the heights along it are seen whole and the distances from it through their component across it, whose mean square is half theirs; moments of these give every part's height, size and curvature, `z2` and the shares (`derivations/derivations.qmd`, A side view in 2D). The prototype and its evaluation are in `../results/LocMoFit.jl/start_2d_2026-12-02/` (`estimate.jl`, `evaluate.jl`, `estimates.png`).
+
+**Choices** (the owner's, 2026-12-03, after the prototype):
+
+- Only an axis in the image plane (|n_z| < 10⁻³, `START_IN_PLANE`), as the SMAPpy plugin gives it (θ = π/2); a 2D site with another axis keeps the position-only start. A tilted axis would foreshorten the heights and mix the hidden z component of the distances into them.
+- The axis's direction tells which part is which and how a cap bends: component 1 is the lower group, and a cap has κ′ ≥ 0, its apex at the top of its heights (the conventions of an estimated axis in 3D, and of SpCapRing's default priors on `z2` and κ′). A side view cannot tell either: the heights of a cap are uniform whichever way it bends, a flat cap is as flat as a ring, and the azimuth scatters u² from 0 to ρ² at every height. The prototype's first version took both from the data (the group whose heights spread least as the ring's, the cap's side from the sign of Cov(height, u²)) and got the order wrong on 4 and the side on 5 of the 20 yeast ROIs. In 3D with a given axis, the data still decide both, as before.
+- No user-given positions or sizes inside the estimate: given values override the estimate afterwards, as for every model, and `z2` is not re-measured from a given ring position. Taking the ring's position and radius from the plugin's drawn line (its midpoint and half-length) and the rest from the estimate did no better than the estimate alone on the 20 yeast ROIs (staged: 18 rings and 19 apexes within 20 nm of the reference fits, against 19 and 20); the line's midpoint lies a median 33 nm outside the ring's band.
+- The blur is not subtracted, as in 3D (it is not known yet). It biases `s2` by about +10 nm and `z2` by about +9 nm on the simulated sites below (the bias grows with the cap's blur, from about +5 nm at σ₂ = 5 nm to +15 nm at 20 nm); the fits remove it, and subtracting a guessed blur would not fix κ′'s weak tracking, which matters more.
+- The split at the largest between-group variance, as in 3D, with the localizations kept by `site_frame`.
+
+**Measured** (`../results/LocMoFit.jl/start_2d_2026-12-02/`, `log_sim.txt`, `results_sim.csv`, `results_yeast.csv`; the integrated code gives the prototype's estimates to 3·10⁻¹⁴ on every site). 100 simulated SpCapRing side views (DynMoSim, yeast-like acquisition: shot-noise precisions filtered at 20 nm, about 97 signal and 14 background localizations in a circular ROI of radius 150 nm), each with its own geometry: the axis at any azimuth in the image plane, r1 40–100 nm, s2 20–40 nm, κ′ 0.3–0.95, a gap of 20–100 nm between the ring and the cap's rim, the ring's share 0.35–0.7, blurs 5–20 nm. The axis was given exactly and turned 15° from the truth. A fit missed when its loss ended more than 0.01 per localization above that of the same protocol started from the truth. "One fit": the axis held near the image plane by `Watson(0, 0, -1000)`, everything else free under the default priors, as the SMAPpy plugin's single fit; "staged": the yeast protocol of the plugin (three stages, `../results/LocMoFit.jl/cap_curvature_prior_2026-12-02/fit.jl`), its fixed start replaced by the start. "Position": the start before this change.
+
+| Start | Axis | One fit: missed | Staged: missed | Staged: apex within 20 nm of the truth |
+| --- | --- | --- | --- | --- |
+| Estimate | exact | 6 | 1 | 94 |
+| Estimate | 15° off | 14 | 1 | 94 |
+| Position | exact | 69 | 62 | 35 |
+| Position | 15° off | 69 | 64 | 30 |
+| Truth | exact | — | — | 95 |
+
+The estimate's median errors (axis exact / 15° off): the ring's center 6.5 / 12.3 nm, r1 5.6 / 6.6 nm, `z2` 11 / 11 nm (bias +9), `s2` 10 / 13 nm (bias +10 / +13), κ′ 0.14 / 0.15, the cap's share 0.05. κ′ follows the truth only weakly (the estimates cluster at 0.6–0.85). The one staged miss (site 93) is the estimate's: its split fell inside the ring's heights (estimated `z2` 27 nm against 125, r1 24 against 79). On the 20 yeast ROIs (axis along −y′, against the staged fits from the fixed start): staged from the estimate, 19 rings and 20 apexes within 20 nm (from the fixed start 19 and 19); one fit from the estimate 16 and 11, from the position 8 and 5. The estimate costs 21 µs per site (SpCapRing, about 110 localizations).
 
 ## Using LocMoFit.jl from SMAPpy (2026-11-13; last reviewed 2026-11-17)
 
