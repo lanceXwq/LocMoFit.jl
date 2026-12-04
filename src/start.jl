@@ -116,15 +116,38 @@ function median_of(v)
 end
 
 """
+    geometric_median(X; tol=1e-6, max_iter=1000)
+
+The point with the least summed distance to the columns of `X` (derivations.qmd, @eq-start-geometric-median), by Weiszfeld's iteration (@eq-start-weiszfeld) from their mean, on the positions relative to that mean, until a step is shorter than `tol` (nm), at most `max_iter` steps; it stops where it lands on a column.
+"""
+function geometric_median(X; tol=1e-6, max_iter=1000)
+    μ = vec(sum(X; dims=2)) ./ size(X, 2)
+    Y = X .- μ
+    m = zeros(size(X, 1))
+    for _ in 1:max_iter
+        num, den = zero(m), 0.0
+        for i in axes(Y, 2)
+            d = sqrt(sum(k -> (Y[k, i] - m[k])^2, axes(Y, 1)))
+            d == 0 && return m .+ μ
+            num .+= view(Y, :, i) ./ d
+            den += 1 / d
+        end
+        step = num ./ den .- m
+        m .+= step
+        sqrt(sum(abs2, step)) < tol && break
+    end
+    return m .+ μ
+end
+
+"""
     site_frame(locs, loc_precisions)
 
-The localizations within twice the median distance from their coordinate-wise median, as `(rel, var, c, center)`: their positions relative to their weighted mean `center`, their precision variances, and their weights `c`, the inverse of each one's summed precision variance, normalized to sum to 1. `nothing` with fewer than 4 left.
+The localizations within twice the median distance from their geometric median (so that the same are kept wherever the site lies and however it is turned), as `(rel, var, c, center)`: their positions relative to their weighted mean `center`, their precision variances, and their weights `c`, the inverse of each one's summed precision variance, normalized to sum to 1. `nothing` with fewer than 4 left.
 """
 function site_frame(locs, loc_precisions)
     X = Matrix{Float64}(locs)
     V = Matrix{Float64}(loc_precisions) .^ 2
-    med = [median_of(X[d, :]) for d in axes(X, 1)]
-    dist = vec(sqrt.(sum(abs2, X .- med; dims=1)))
+    dist = vec(sqrt.(sum(abs2, X .- geometric_median(X); dims=1)))
     keep = dist .< 2 * median_of(dist)
     count(keep) < 4 && return nothing
     X, V = X[:, keep], V[:, keep]

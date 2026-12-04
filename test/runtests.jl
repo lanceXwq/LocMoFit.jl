@@ -1090,6 +1090,31 @@ end
     @test θ.r1 ≈ 50 && isapprox(θ.z2, 100; rtol=1e-4) && θ.z1 == 0
     e = estimate_start(SpCapRing(), both, tiny(both), direction(π / 2 - 0.01, 1.1))
     @test keys(e) == (:x1, :y1)
+    # the geometric median (derivations.qmd, @eq-start-geometric-median) of an isosceles triangle with vertices (±1, 0) and (0, 2), all its angles below 120°, is its Fermat point, on the axis of symmetry where the base subtends 120°: (0, 1/√3). Weiszfeld's iteration converges linearly, so the error is a fixed multiple of the last step (here half of it): to 10⁻¹¹ with steps down to 10⁻¹²
+    @test isapprox(
+        LocMoFit.geometric_median([-1.0 1.0 0.0; 0.0 0.0 2.0]; tol=1e-12),
+        [0, 1 / sqrt(3)];
+        atol=1e-11,
+    )
+    # so the localizations kept, and the start, turn and shift with the site: the cap above the ring with errors of up to 8 nm and 60 background localizations within 300 nm, turned by β = 2.3 about the origin and moved 40 µm off it, along the turned axis; the start's shape is the same and its position turned and moved, up to rounding (the median decides only which localizations are kept)
+    sub = both[:, 1:20:end]
+    noisy = hcat(
+        sub .+ 8 .* [pseudo(d + 30, i) for d in 1:2, i in axes(sub, 2)],
+        [300 * pseudo(d + 40, i) for d in 1:2, i in 1:60] .+ c[1:2],
+    )
+    β, t = 2.3, [4e4, -3e4]
+    Q = [cos(β) -sin(β); sin(β) cos(β)]
+    moved = Q * noisy .+ t
+    e = estimate_start(SpCapRing(), noisy, fill(5.0, size(noisy)), ns)
+    em = estimate_start(SpCapRing(), moved, fill(5.0, size(moved)), [Q * ns[1:2]; 0])
+    @test length(LocMoFit.site_frame(moved, fill(5.0, size(moved))).c) ==
+        length(LocMoFit.site_frame(noisy, fill(5.0, size(noisy))).c) <
+        size(noisy, 2)
+    @test isapprox([em.x1, em.y1], Q * [e.x1, e.y1] + t; atol=1e-6)
+    @test cos(em.phi1 - e.phi1 - β) ≈ 1 && em.theta1 ≈ e.theta1
+    for k in (:r1, :z2, :s2, :alpha2, :omega2)
+        @test isapprox(em[k], e[k]; rtol=1e-8, atol=1e-10)
+    end
     # a model without an estimate of its shape starts from its defaults, but with component 1 at the localizations' weighted center: here c, about which the two rings are symmetric; the background's fraction starts at 0.1 and the three components' at 0.3 each, so ω₀ = log(0.1/0.3)
     p, u = fit_problem(Composite(Ring(), Ring(), Ring()), two, fill(2.0, size(two)))
     θ = full_parameters(u, p.parameter_map)
